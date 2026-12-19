@@ -1,0 +1,535 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================
+    // Global Hardened Primitives
+    // =========================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'a24976150@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUtr(utr) {
+      return utr is string && utr.size() == 12 && utr.matches('^[0-9]{12}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidCountry(code) {
+      return code is string && code in ['IN', 'SA', 'AE', 'QA'];
+    }
+
+    // =========================================================
+    // Validation Blueprints (Anti-Update-Gap Helpers)
+    // =========================================================
+    function isValidPublicProfile(data, docId) {
+      return data.keys().hasAll([
+        'uid', 'name', 'age', 'gender', 'role', 'specialId',
+        'isOnline', 'kycStatus', 'isBanned', 'totalCalls', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'name', 'age', 'gender', 'role', 'specialId', 'photoUrl',
+        'city', 'languages', 'isOnline', 'kycStatus', 'isBanned', 'totalCalls',
+        'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.uid == docId &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+      data.age is number && data.age >= 18 && data.age <= 99 &&
+      data.gender is string && data.gender in ['Male', 'Female'] &&
+      data.role is string && data.role in ['user', 'host'] &&
+      data.specialId is string && data.specialId.size() <= 24 && data.specialId.matches('^(TG-[0-9]{4,8}|)$') &&
+      (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 300)) &&
+      (!('city' in data) || (data.city is string && data.city.size() <= 60)) &&
+      (!('languages' in data) || (data.languages is string && data.languages.size() <= 80)) &&
+      data.isOnline is bool &&
+      data.kycStatus is string && data.kycStatus in ['pending', 'verified', 'rejected'] &&
+      data.isBanned is bool &&
+      data.totalCalls is number && data.totalCalls >= 0 && data.totalCalls <= 1000000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(data, docId) {
+      return data.keys().hasAll([
+        'uid', 'mobile', 'countryCode', 'diamondBalance', 'earningsInr', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'mobile', 'countryCode', 'diamondBalance', 'earningsInr',
+        'upiId', 'guestId', 'specialId', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.uid == docId &&
+      data.mobile is string && data.mobile.size() <= 20 && data.mobile.matches('^[0-9+\\-]{0,20}$') &&
+      isValidCountry(data.countryCode) &&
+      data.diamondBalance is number && data.diamondBalance >= 0 && data.diamondBalance <= 10000000 &&
+      data.earningsInr is number && data.earningsInr >= 0 && data.earningsInr <= 100000000 &&
+      (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 80)) &&
+      (!('guestId' in data) || (data.guestId is string && data.guestId.size() <= 32)) &&
+      (!('specialId' in data) || (data.specialId is string && data.specialId.size() <= 24)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidFriendRequest(data) {
+      return data.keys().hasAll([
+        'fromUid', 'fromName', 'fromAge', 'fromGender', 'toUid', 'toName',
+        'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'fromUid', 'fromName', 'fromAge', 'fromGender', 'fromSpecialId',
+        'toUid', 'toName', 'toSpecialId', 'status', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.fromUid) &&
+      isValidId(data.toUid) &&
+      data.fromUid != data.toUid &&
+      data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 60 &&
+      data.fromAge is number && data.fromAge >= 18 && data.fromAge <= 99 &&
+      data.fromGender is string && data.fromGender in ['Male', 'Female'] &&
+      (!('fromSpecialId' in data) || (data.fromSpecialId is string && data.fromSpecialId.size() <= 24)) &&
+      data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 60 &&
+      (!('toSpecialId' in data) || (data.toSpecialId is string && data.toSpecialId.size() <= 24)) &&
+      data.status is string && data.status in ['pending', 'accepted', 'rejected'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidCallSession(data) {
+      return data.keys().hasAll([
+        'roomId', 'callerUid', 'callerName', 'hostUid', 'hostName',
+        'callType', 'countryCode', 'durationSeconds', 'diamondsDeducted',
+        'hostEarnedInr', 'adminProfitInr', 'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'roomId', 'callerUid', 'callerName', 'hostUid', 'hostName', 'hostSpecialId',
+        'callType', 'countryCode', 'durationSeconds', 'diamondsDeducted',
+        'hostEarnedInr', 'adminProfitInr', 'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.roomId is string && data.roomId.size() >= 4 && data.roomId.size() <= 80 && data.roomId.matches('^[a-zA-Z0-9_\\-]+$') &&
+      isValidId(data.callerUid) &&
+      isValidId(data.hostUid) &&
+      data.callerName is string && data.callerName.size() >= 1 && data.callerName.size() <= 60 &&
+      data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 60 &&
+      (!('hostSpecialId' in data) || (data.hostSpecialId is string && data.hostSpecialId.size() <= 24)) &&
+      data.callType is string && data.callType in ['voice', 'video'] &&
+      isValidCountry(data.countryCode) &&
+      data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 86400 &&
+      data.diamondsDeducted is number && data.diamondsDeducted >= 0 && data.diamondsDeducted <= 100000 &&
+      data.hostEarnedInr is number && data.hostEarnedInr >= 0 && data.hostEarnedInr <= 1000000 &&
+      data.adminProfitInr is number && data.adminProfitInr >= 0 && data.adminProfitInr <= 1000000 &&
+      data.status is string && data.status in ['active', 'ended'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidPayoutRequest(data) {
+      return data.keys().hasAll([
+        'hostUid', 'hostName', 'hostSpecialId', 'upiId', 'amountInr',
+        'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'hostUid', 'hostName', 'hostSpecialId', 'upiId', 'amountInr',
+        'status', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.hostUid) &&
+      data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 60 &&
+      data.hostSpecialId is string && data.hostSpecialId.size() <= 24 &&
+      data.upiId is string && data.upiId.size() >= 3 && data.upiId.size() <= 80 &&
+      data.amountInr is number && data.amountInr >= 10 && data.amountInr <= 500000 &&
+      data.status is string && data.status in ['pending', 'approved', 'rejected'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentRequest(data, docId) {
+      return data.keys().hasAll([
+        'utr', 'userUid', 'userName', 'userMobile', 'countryCode', 'currency',
+        'amountLocal', 'amountInr', 'diamonds', 'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'utr', 'userUid', 'userName', 'userMobile', 'countryCode', 'currency',
+        'amountLocal', 'amountInr', 'diamonds', 'paymentTimeNote',
+        'status', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidUtr(data.utr) &&
+      data.utr == docId &&
+      isValidId(data.userUid) &&
+      data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 60 &&
+      data.userMobile is string && data.userMobile.size() <= 32 &&
+      isValidCountry(data.countryCode) &&
+      data.currency is string && data.currency in ['INR', 'SAR', 'AED', 'QAR'] &&
+      data.amountLocal is number && data.amountLocal >= 1 && data.amountLocal <= 1000000 &&
+      data.amountInr is number && data.amountInr >= 1 && data.amountInr <= 10000000 &&
+      data.diamonds is number && data.diamonds >= 1 && data.diamonds <= 1000000 &&
+      (!('paymentTimeNote' in data) || (data.paymentTimeNote is string && data.paymentTimeNote.size() <= 80)) &&
+      data.status is string && data.status in ['pending', 'verified', 'rejected'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUsedUtr(data, docId) {
+      return data.keys().hasAll(['utr', 'createdAt']) &&
+      data.keys().hasOnly(['utr', 'createdAt']) &&
+      isValidUtr(data.utr) &&
+      data.utr == docId &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidPricingConfig(data) {
+      return data.keys().hasAll([
+        'diamondPackSize', 'indiaPriceInr', 'saudiPriceSar',
+        'uaePriceAed', 'qatarPriceQar', 'hostRateInrPerMin', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'diamondPackSize', 'indiaPriceInr', 'saudiPriceSar',
+        'uaePriceAed', 'qatarPriceQar', 'hostRateInrPerMin', 'updatedAt'
+      ]) &&
+      data.diamondPackSize is number && data.diamondPackSize >= 1 && data.diamondPackSize <= 10000 &&
+      data.indiaPriceInr is number && data.indiaPriceInr >= 1 && data.indiaPriceInr <= 100000 &&
+      data.saudiPriceSar is number && data.saudiPriceSar >= 1 && data.saudiPriceSar <= 10000 &&
+      data.uaePriceAed is number && data.uaePriceAed >= 1 && data.uaePriceAed <= 10000 &&
+      data.qatarPriceQar is number && data.qatarPriceQar >= 1 && data.qatarPriceQar <= 10000 &&
+      data.hostRateInrPerMin is number && data.hostRateInrPerMin >= 0.5 && data.hostRateInrPerMin <= 1000 &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidLedgerTransaction(data) {
+      return data.keys().hasAll([
+        'userUid', 'userName', 'type', 'countryCode', 'currency',
+        'amountLocal', 'amountInr', 'diamonds', 'hostEarnedInr', 'adminProfitInr', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'userUid', 'userName', 'type', 'countryCode', 'currency',
+        'amountLocal', 'amountInr', 'diamonds', 'hostEarnedInr', 'adminProfitInr', 'createdAt'
+      ]) &&
+      isValidId(data.userUid) &&
+      data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 60 &&
+      data.type is string && data.type in ['recharge', 'call_billing', 'payout'] &&
+      isValidCountry(data.countryCode) &&
+      data.currency is string && data.currency in ['INR', 'SAR', 'AED', 'QAR'] &&
+      data.amountLocal is number && data.amountLocal >= 0 && data.amountLocal <= 1000000 &&
+      data.amountInr is number && data.amountInr >= 0 && data.amountInr <= 10000000 &&
+      data.diamonds is number && data.diamonds >= 0 && data.diamonds <= 1000000 &&
+      data.hostEarnedInr is number && data.hostEarnedInr >= 0 && data.hostEarnedInr <= 1000000 &&
+      data.adminProfitInr is number && data.adminProfitInr >= 0 && data.adminProfitInr <= 1000000 &&
+      data.createdAt is timestamp;
+    }
+
+    // =========================================================
+    // 1. /publicProfiles/{userId} (Zero-PII Discovery Directory)
+    // =========================================================
+    match /publicProfiles/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (
+        isOwner(userId) || isAdmin() || (existing().role == 'host' && existing().isBanned == false)
+      );
+
+      allow list: if isVerifiedUser() && (
+        isAdmin() || (existing().role == 'host' && existing().isBanned == false)
+      );
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidPublicProfile(incoming(), userId) &&
+        (isOwner(userId) || isAdmin()) &&
+        incoming().uid == (isAdmin() ? userId : request.auth.uid) &&
+        incoming().kycStatus == 'pending' &&
+        incoming().isBanned == false &&
+        incoming().totalCalls == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidPublicProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().kycStatus == existing().kycStatus &&
+            incoming().isBanned == existing().isBanned &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'age', 'gender', 'role', 'specialId', 'photoUrl', 'city', 'languages', 'isOnline', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // =========================================================
+    // 2. /userPrivate/{userId} (Strict Owner/Admin PII Vault)
+    // =========================================================
+    match /userPrivate/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserPrivate(incoming(), userId) &&
+        (isOwner(userId) || isAdmin()) &&
+        incoming().uid == (isAdmin() ? userId : request.auth.uid) &&
+        incoming().earningsInr == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserPrivate(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'mobile', 'countryCode', 'diamondBalance', 'upiId', 'specialId', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // =========================================================
+    // 3. /friendRequests/{requestId} (Permission-Based Calling)
+    // =========================================================
+    match /friendRequests/{requestId} {
+      allow get: if isVerifiedUser() && isValidId(requestId) && (
+        isAdmin() || existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid
+      );
+
+      allow list: if isVerifiedUser() && (
+        isAdmin() || existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid
+      );
+
+      allow create: if isVerifiedUser() &&
+        isValidId(requestId) &&
+        isValidFriendRequest(incoming()) &&
+        incoming().fromUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(requestId) &&
+        isValidFriendRequest(incoming()) &&
+        incoming().fromUid == existing().fromUid &&
+        incoming().toUid == existing().toUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            existing().toUid == request.auth.uid &&
+            existing().status == 'pending' &&
+            incoming().status in ['accepted', 'rejected'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(requestId) && (
+        isAdmin() || existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid
+      );
+    }
+
+    // =========================================================
+    // 4. /callSessions/{callId} (Live Billing & Call History)
+    // =========================================================
+    match /callSessions/{callId} {
+      allow get: if isVerifiedUser() && isValidId(callId) && (
+        isAdmin() || existing().callerUid == request.auth.uid || existing().hostUid == request.auth.uid
+      );
+
+      allow list: if isVerifiedUser() && (
+        isAdmin() || existing().callerUid == request.auth.uid || existing().hostUid == request.auth.uid
+      );
+
+      allow create: if isVerifiedUser() &&
+        isValidId(callId) &&
+        isValidCallSession(incoming()) &&
+        incoming().callerUid == request.auth.uid &&
+        incoming().status == 'active' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(callId) &&
+        isValidCallSession(incoming()) &&
+        incoming().roomId == existing().roomId &&
+        incoming().callerUid == existing().callerUid &&
+        incoming().hostUid == existing().hostUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            existing().callerUid == request.auth.uid &&
+            existing().status == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'durationSeconds', 'diamondsDeducted', 'hostEarnedInr', 'adminProfitInr', 'status', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(callId);
+    }
+
+    // =========================================================
+    // 5. /payoutRequests/{payoutId} (Host UPI Withdrawals)
+    // =========================================================
+    match /payoutRequests/{payoutId} {
+      allow get: if isVerifiedUser() && isValidId(payoutId) && (
+        isAdmin() || existing().hostUid == request.auth.uid
+      );
+
+      allow list: if isVerifiedUser() && (
+        isAdmin() || existing().hostUid == request.auth.uid
+      );
+
+      allow create: if isVerifiedUser() &&
+        isValidId(payoutId) &&
+        isValidPayoutRequest(incoming()) &&
+        incoming().hostUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(payoutId) &&
+        isValidPayoutRequest(incoming()) &&
+        incoming().hostUid == existing().hostUid &&
+        incoming().createdAt == existing().createdAt &&
+        existing().status == 'pending' &&
+        incoming().status in ['approved', 'rejected'] &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(payoutId);
+    }
+
+    // =========================================================
+    // 6. /payment_requests/{utrId} (UPI UTR Diamond Verification)
+    // =========================================================
+    match /payment_requests/{utrId} {
+      allow get: if isVerifiedUser() && isValidUtr(utrId) && (
+        isAdmin() || existing().userUid == request.auth.uid
+      );
+
+      allow list: if isVerifiedUser() && (
+        isAdmin() || existing().userUid == request.auth.uid
+      );
+
+      allow create: if isVerifiedUser() &&
+        isValidUtr(utrId) &&
+        isValidPaymentRequest(incoming(), utrId) &&
+        incoming().userUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/usedUtrs/$(utrId));
+
+      allow update: if isAdmin() &&
+        isValidUtr(utrId) &&
+        isValidPaymentRequest(incoming(), utrId) &&
+        incoming().utr == existing().utr &&
+        incoming().userUid == existing().userUid &&
+        incoming().createdAt == existing().createdAt &&
+        existing().status == 'pending' &&
+        incoming().status in ['verified', 'rejected'] &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidUtr(utrId);
+    }
+
+    // =========================================================
+    // 7. /usedUtrs/{utrId} (Zero-PII Anti-Fraud UTR Uniqueness Index)
+    // =========================================================
+    match /usedUtrs/{utrId} {
+      allow get: if isVerifiedUser() && isValidUtr(utrId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser() &&
+        isValidUtr(utrId) &&
+        isValidUsedUtr(incoming(), utrId) &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/payment_requests/$(utrId));
+
+      allow update, delete: if false;
+    }
+
+    // =========================================================
+    // 8. /appConfig/{configId} (Dynamic Multi-Country Pricing)
+    // =========================================================
+    match /appConfig/{configId} {
+      allow get: if isVerifiedUser() && configId == 'pricing';
+      allow list: if isAdmin();
+
+      allow create, update: if isAdmin() &&
+        configId == 'pricing' &&
+        isValidPricingConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // =========================================================
+    // 9. /ledgerTransactions/{txId} (Financial Ledger)
+    // =========================================================
+    match /ledgerTransactions/{txId} {
+      allow get: if isVerifiedUser() && isValidId(txId) && (
+        isAdmin() || existing().userUid == request.auth.uid
+      );
+
+      allow list: if isVerifiedUser() && (
+        isAdmin() || existing().userUid == request.auth.uid
+      );
+
+      allow create: if isVerifiedUser() &&
+        isValidId(txId) &&
+        isValidLedgerTransaction(incoming()) &&
+        (isAdmin() || incoming().userUid == request.auth.uid) &&
+        incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    // =========================================================
+    // 10. /admins/{adminUid} (Trusted Admin Role Registry)
+    // =========================================================
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+  }
+}

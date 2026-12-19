@@ -1,0 +1,594 @@
+{
+  "entities": {
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Non-PII public profile visible for Host discovery, Friends list, and Call UI.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "age": {
+          "type": "number"
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["Male", "Female"]
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "host"]
+        },
+        "specialId": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^(TG-[0-9]{4,8}|)$"
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "languages": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "isOnline": {
+          "type": "boolean"
+        },
+        "kycStatus": {
+          "type": "string",
+          "enum": ["pending", "verified", "rejected"]
+        },
+        "isBanned": {
+          "type": "boolean"
+        },
+        "totalCalls": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "age",
+        "gender",
+        "role",
+        "specialId",
+        "isOnline",
+        "kycStatus",
+        "isBanned",
+        "totalCalls",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Strictly isolated PII, mobile number, diamond wallet, host earnings, and UPI withdrawal details.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mobile": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^[0-9+\\-]{0,20}$"
+        },
+        "countryCode": {
+          "type": "string",
+          "enum": ["IN", "SA", "AE", "QA"]
+        },
+        "diamondBalance": {
+          "type": "number"
+        },
+        "earningsInr": {
+          "type": "number"
+        },
+        "upiId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "guestId": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "specialId": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "mobile",
+        "countryCode",
+        "diamondBalance",
+        "earningsInr",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Permission-based friend request enabling direct Voice Calls once accepted.",
+      "type": "object",
+      "properties": {
+        "fromUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "fromAge": {
+          "type": "number"
+        },
+        "fromGender": {
+          "type": "string",
+          "enum": ["Male", "Female"]
+        },
+        "fromSpecialId": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "toUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "toName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "toSpecialId": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "rejected"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "fromUid",
+        "fromName",
+        "fromAge",
+        "fromGender",
+        "toUid",
+        "toName",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CallSession": {
+      "title": "CallSession",
+      "description": "1-on-1 Voice or Video call record with per-minute diamond billing and host earnings.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "callerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "callerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "hostUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "hostSpecialId": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "callType": {
+          "type": "string",
+          "enum": ["voice", "video"]
+        },
+        "countryCode": {
+          "type": "string",
+          "enum": ["IN", "SA", "AE", "QA"]
+        },
+        "durationSeconds": {
+          "type": "number"
+        },
+        "diamondsDeducted": {
+          "type": "number"
+        },
+        "hostEarnedInr": {
+          "type": "number"
+        },
+        "adminProfitInr": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "ended"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "roomId",
+        "callerUid",
+        "callerName",
+        "hostUid",
+        "hostName",
+        "callType",
+        "countryCode",
+        "durationSeconds",
+        "diamondsDeducted",
+        "hostEarnedInr",
+        "adminProfitInr",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PayoutRequest": {
+      "title": "PayoutRequest",
+      "description": "Host withdrawal request to UPI managed and approved by Super-Admin.",
+      "type": "object",
+      "properties": {
+        "hostUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "hostSpecialId": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "upiId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80
+        },
+        "amountInr": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "hostUid",
+        "hostName",
+        "hostSpecialId",
+        "upiId",
+        "amountInr",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PricingConfig": {
+      "title": "PricingConfig",
+      "description": "Dynamic multi-country Diamond pack quantity and pricing editable by Super-Admin.",
+      "type": "object",
+      "properties": {
+        "diamondPackSize": {
+          "type": "number"
+        },
+        "indiaPriceInr": {
+          "type": "number"
+        },
+        "saudiPriceSar": {
+          "type": "number"
+        },
+        "uaePriceAed": {
+          "type": "number"
+        },
+        "qatarPriceQar": {
+          "type": "number"
+        },
+        "hostRateInrPerMin": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "diamondPackSize",
+        "indiaPriceInr",
+        "saudiPriceSar",
+        "uaePriceAed",
+        "qatarPriceQar",
+        "hostRateInrPerMin",
+        "updatedAt"
+      ]
+    },
+    "LedgerTransaction": {
+      "title": "LedgerTransaction",
+      "description": "Financial ledger record for Diamond recharges, call billing splits, and host payouts.",
+      "type": "object",
+      "properties": {
+        "userUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "type": {
+          "type": "string",
+          "enum": ["recharge", "call_billing", "payout"]
+        },
+        "countryCode": {
+          "type": "string",
+          "enum": ["IN", "SA", "AE", "QA"]
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["INR", "SAR", "AED", "QAR"]
+        },
+        "amountLocal": {
+          "type": "number"
+        },
+        "amountInr": {
+          "type": "number"
+        },
+        "diamonds": {
+          "type": "number"
+        },
+        "hostEarnedInr": {
+          "type": "number"
+        },
+        "adminProfitInr": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userUid",
+        "userName",
+        "type",
+        "countryCode",
+        "currency",
+        "amountLocal",
+        "amountInr",
+        "diamonds",
+        "hostEarnedInr",
+        "adminProfitInr",
+        "createdAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted admin role assignment document.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "mobile": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "PaymentRequest": {
+      "title": "PaymentRequest",
+      "description": "UPI Diamond recharge verification request keyed by unique 12-digit UTR number.",
+      "type": "object",
+      "properties": {
+        "utr": {
+          "type": "string",
+          "minLength": 12,
+          "maxLength": 12,
+          "pattern": "^[0-9]{12}$"
+        },
+        "userUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "userMobile": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "countryCode": {
+          "type": "string",
+          "enum": ["IN", "SA", "AE", "QA"]
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["INR", "SAR", "AED", "QAR"]
+        },
+        "amountLocal": {
+          "type": "number"
+        },
+        "amountInr": {
+          "type": "number"
+        },
+        "diamonds": {
+          "type": "number"
+        },
+        "paymentTimeNote": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "verified", "rejected"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "utr",
+        "userUid",
+        "userName",
+        "userMobile",
+        "countryCode",
+        "currency",
+        "amountLocal",
+        "amountInr",
+        "diamonds",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UsedUtr": {
+      "title": "UsedUtr",
+      "description": "Zero-PII uniqueness sentinel keyed by 12-digit UTR for instant anti-fraud duplicate checks.",
+      "type": "object",
+      "properties": {
+        "utr": {
+          "type": "string",
+          "minLength": 12,
+          "maxLength": 12,
+          "pattern": "^[0-9]{12}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["utr", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public non-PII profiles for Host discovery and Friends directory."
+    },
+    "/userPrivate/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Owner-and-admin-only private mobile number, UPI ID, diamond balance, and host earnings."
+    },
+    "/friendRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Permission-based friend requests scoped to sender and receiver."
+    },
+    "/callSessions/{callId}": {
+      "schema": { "$ref": "#/entities/CallSession" },
+      "description": "Live and historical 1-on-1 voice and video call sessions."
+    },
+    "/payoutRequests/{payoutId}": {
+      "schema": { "$ref": "#/entities/PayoutRequest" },
+      "description": "Host UPI withdrawal requests awaiting Super-Admin approval."
+    },
+    "/payment_requests/{utrId}": {
+      "schema": { "$ref": "#/entities/PaymentRequest" },
+      "description": "Manual UPI UTR Diamond recharge requests pending Super-Admin verification."
+    },
+    "/usedUtrs/{utrId}": {
+      "schema": { "$ref": "#/entities/UsedUtr" },
+      "description": "Zero-PII uniqueness index preventing duplicate 12-digit UTR reuse across accounts."
+    },
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/PricingConfig" },
+      "description": "Dynamic multi-country Diamond pricing and pack configuration."
+    },
+    "/ledgerTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/LedgerTransaction" },
+      "description": "Financial ledger tracking recharges, call billing splits, and approved payouts."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Super-Admin RBAC verification records."
+    }
+  }
+}

@@ -1,0 +1,966 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Ban,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Minus,
+  Plus,
+  Search,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import { isSuperAdminAccount, useTopG } from '../store/topgStore';
+import {
+  calculateMinuteEconomics,
+  COUNTRIES,
+  formatInr,
+  formatLocalPrice,
+} from '../utils/pricing';
+import { formatPaymentTimestamp } from '../utils/time';
+import { HostAvatar } from './HostAvatar';
+import { DiamondIcon } from './TopGLogo';
+
+export const SuperAdminPanel: React.FC = () => {
+  const {
+    currentUser,
+    hosts,
+    pricing,
+    payouts,
+    paymentRequests,
+    ledger,
+    adminUpdatePricing,
+    adminUpdateHostStatus,
+    adminResolvePayout,
+    adminResolvePaymentRequest,
+  } = useTopG();
+
+  // Payment Verification queue state
+  const [paymentFilter, setPaymentFilter] = useState<'pending' | 'all'>('pending');
+  const [copiedUtr, setCopiedUtr] = useState<string | null>(null);
+  const [resolvingUtr, setResolvingUtr] = useState<string | null>(null);
+
+  // Host Search Engine state
+  const [hostSearch, setHostSearch] = useState('');
+
+  // Dynamic Pricing & Diamond Controller draft state
+  const [packSize, setPackSize] = useState(pricing.diamondPackSize);
+  const [indiaPrice, setIndiaPrice] = useState(pricing.indiaPriceInr);
+  const [saudiPrice, setSaudiPrice] = useState(pricing.saudiPriceSar);
+  const [uaePrice, setUaePrice] = useState(pricing.uaePriceAed);
+  const [qatarPrice, setQatarPrice] = useState(pricing.qatarPriceQar);
+  const [hostRate, setHostRate] = useState(pricing.hostRateInrPerMin);
+  const [savingPricing, setSavingPricing] = useState(false);
+
+  useEffect(() => {
+    setPackSize(pricing.diamondPackSize);
+    setIndiaPrice(pricing.indiaPriceInr);
+    setSaudiPrice(pricing.saudiPriceSar);
+    setUaePrice(pricing.uaePriceAed);
+    setQatarPrice(pricing.qatarPriceQar);
+    setHostRate(pricing.hostRateInrPerMin);
+  }, [pricing]);
+
+  const isAuthorizedAdmin = isSuperAdminAccount(currentUser);
+
+  const searchResults = useMemo(() => {
+    const q = hostSearch.trim().toLowerCase();
+    if (!q) return hosts.slice(0, 20);
+    return hosts
+      .filter(
+        (h) =>
+          h.specialId.toLowerCase().includes(q) ||
+          h.name.toLowerCase().includes(q) ||
+          h.mobile.includes(q)
+      )
+      .slice(0, 30);
+  }, [hosts, hostSearch]);
+
+  const financialSummary = useMemo(() => {
+    const totalRechargesInr = ledger
+      .filter((t) => t.type === 'recharge')
+      .reduce((acc, t) => acc + t.amountInr, 0);
+    const pendingPayoutsInr = payouts
+      .filter((p) => p.status === 'pending')
+      .reduce((acc, p) => acc + p.amountInr, 0);
+    const approvedPayoutsInr = payouts
+      .filter((p) => p.status === 'approved')
+      .reduce((acc, p) => acc + p.amountInr, 0);
+    const netAdminCommissionInr = ledger.reduce((acc, t) => acc + t.adminProfitInr, 0);
+    return {
+      totalRechargesInr,
+      pendingPayoutsInr,
+      approvedPayoutsInr,
+      netAdminCommissionInr,
+    };
+  }, [ledger, payouts]);
+
+  if (!isAuthorizedAdmin) {
+    return (
+      <div className="bg-white border border-[#E5E7EB] rounded-2xl p-8 text-center max-w-md mx-auto">
+        <ShieldCheck className="w-9 h-9 text-[#DC2626] mx-auto" />
+        <h2 className="mt-3 text-base font-bold text-[#111827]">Restricted Area</h2>
+        <p className="mt-1 text-xs text-[#4B5563]">
+          You do not have permission to access this console.
+        </p>
+      </div>
+    );
+  }
+
+  const draftPricing = {
+    diamondPackSize: Math.max(1, Number(packSize) || 10),
+    indiaPriceInr: Math.max(1, Number(indiaPrice) || 35),
+    saudiPriceSar: Math.max(1, Number(saudiPrice) || 3),
+    uaePriceAed: Math.max(1, Number(uaePrice) || 3),
+    qatarPriceQar: Math.max(1, Number(qatarPrice) || 3),
+    hostRateInrPerMin: Math.max(0.5, Number(hostRate) || 3),
+    updatedAt: pricing.updatedAt,
+  };
+
+  const indiaEcon = calculateMinuteEconomics('IN', draftPricing);
+  const saudiEcon = calculateMinuteEconomics('SA', draftPricing);
+  const uaeEcon = calculateMinuteEconomics('AE', draftPricing);
+  const qatarEcon = calculateMinuteEconomics('QA', draftPricing);
+
+  const handleSavePricing = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingPricing(true);
+    try {
+      await adminUpdatePricing({
+        diamondPackSize: draftPricing.diamondPackSize,
+        indiaPriceInr: draftPricing.indiaPriceInr,
+        saudiPriceSar: draftPricing.saudiPriceSar,
+        uaePriceAed: draftPricing.uaePriceAed,
+        qatarPriceQar: draftPricing.qatarPriceQar,
+        hostRateInrPerMin: draftPricing.hostRateInrPerMin,
+      });
+    } finally {
+      setSavingPricing(false);
+    }
+  };
+
+  const pendingPayouts = payouts.filter((p) => p.status === 'pending');
+  const pendingPayments = paymentRequests.filter((r) => r.status === 'pending');
+  const displayedPayments =
+    paymentFilter === 'pending' ? pendingPayments : paymentRequests;
+
+  const handleCopyUtr = (utrValue: string) => {
+    try {
+      void navigator.clipboard.writeText(utrValue);
+      setCopiedUtr(utrValue);
+      window.setTimeout(() => {
+        setCopiedUtr((curr) => (curr === utrValue ? null : curr));
+      }, 1800);
+    } catch {
+      // Ignore clipboard restriction
+    }
+  };
+
+  const handleResolvePayment = async (utrId: string, decision: 'verified' | 'rejected') => {
+    setResolvingUtr(utrId);
+    try {
+      await adminResolvePaymentRequest(utrId, decision);
+    } finally {
+      setResolvingUtr(null);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Admin Header Strip */}
+      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div>
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-5 h-5 text-[#1A73E8] shrink-0" />
+            <h2 className="text-base sm:text-lg font-bold text-[#111827]">
+              TopG Super-Admin Console
+            </h2>
+          </div>
+          <p className="mt-0.5 text-xs text-[#4B5563]">
+            Payment verification, pricing controls, Host KYC lookup &amp; payout approvals
+          </p>
+        </div>
+        <div className="text-xs font-medium text-[#4B5563] tabular-nums">
+          Registered Hosts:{' '}
+          <strong className="text-[#111827] font-mono-tabular">
+            {hosts.length.toLocaleString('en-IN')}
+          </strong>
+        </div>
+      </section>
+
+      {/* Financial Ledger KPI Summary */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-white border border-[#E5E7EB] rounded-2xl p-3.5 sm:p-4">
+          <span className="text-xs font-medium text-[#6B7280]">Total Recharges</span>
+          <p className="mt-1 text-lg sm:text-xl font-bold text-[#111827] font-mono-tabular truncate">
+            {formatInr(financialSummary.totalRechargesInr)}
+          </p>
+          <span className="text-[11px] text-[#4B5563]">Unified INR</span>
+        </div>
+
+        <div className="bg-white border border-[#E5E7EB] rounded-2xl p-3.5 sm:p-4">
+          <span className="text-xs font-medium text-[#6B7280]">Pending UPI Checks</span>
+          <p className="mt-1 text-lg sm:text-xl font-bold text-[#B45309] font-mono-tabular truncate">
+            {pendingPayments.length}
+          </p>
+          <span className="text-[11px] text-[#4B5563] tabular-nums">
+            {pendingPayouts.length} payout{pendingPayouts.length === 1 ? '' : 's'} due
+          </span>
+        </div>
+
+        <div className="bg-white border border-[#E5E7EB] rounded-2xl p-3.5 sm:p-4">
+          <span className="text-xs font-medium text-[#6B7280]">Admin Commission</span>
+          <p className="mt-1 text-lg sm:text-xl font-bold text-[#15803D] font-mono-tabular truncate">
+            {formatInr(financialSummary.netAdminCommissionInr)}
+          </p>
+          <span className="text-[11px] text-[#4B5563]">Net margin</span>
+        </div>
+
+        <div className="bg-white border border-[#E5E7EB] rounded-2xl p-3.5 sm:p-4">
+          <span className="text-xs font-medium text-[#6B7280]">Approved Payouts</span>
+          <p className="mt-1 text-lg sm:text-xl font-bold text-[#1A73E8] font-mono-tabular truncate">
+            {formatInr(financialSummary.approvedPayoutsInr)}
+          </p>
+          <span className="text-[11px] text-[#4B5563]">Disbursed UPI</span>
+        </div>
+      </section>
+
+      {/* 0. Payment Verification Queue (Time-Matched 12-Digit UTR Cards) */}
+      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E5E7EB]">
+          <div>
+            <h3 className="text-base font-bold text-[#111827]">Payment Verification</h3>
+            <p className="text-xs text-[#4B5563]">
+              Match exact submission timestamp and 12-digit UTR with your UPI statement before crediting Diamonds.
+            </p>
+          </div>
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F4F6F9] border border-[#E5E7EB] self-start sm:self-auto shrink-0">
+            <button
+              type="button"
+              onClick={() => setPaymentFilter('pending')}
+              className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                paymentFilter === 'pending'
+                  ? 'bg-white text-[#1A73E8] border border-[#E5E7EB]'
+                  : 'text-[#4B5563]'
+              }`}
+            >
+              Pending ({pendingPayments.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setPaymentFilter('all')}
+              className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                paymentFilter === 'all'
+                  ? 'bg-white text-[#1A73E8] border border-[#E5E7EB]'
+                  : 'text-[#4B5563]'
+              }`}
+            >
+              All ({paymentRequests.length})
+            </button>
+          </div>
+        </div>
+
+        {displayedPayments.length === 0 ? (
+          <div className="py-8 text-center border border-dashed border-[#E5E7EB] rounded-xl bg-[#F9FAFB]">
+            <p className="text-sm font-semibold text-[#111827]">
+              {paymentFilter === 'pending'
+                ? 'No pending UPI payments to verify'
+                : 'No payment verification requests yet'}
+            </p>
+            <p className="mt-1 text-xs text-[#6B7280]">
+              New 12-digit UTR submissions appear here in real time.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+            {displayedPayments.map((req) => {
+              const isPending = req.status === 'pending';
+              const isBusy = resolvingUtr === req.id;
+              return (
+                <div
+                  key={req.id}
+                  className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-4 space-y-3"
+                >
+                  {/* Top Row: Exact Submission Timestamp + Status */}
+                  <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[#E5E7EB]">
+                    <div className="min-w-0">
+                      <span className="text-[11px] font-medium text-[#6B7280] flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5 text-[#1A73E8] shrink-0" />
+                        <span>Exact Submission Time</span>
+                      </span>
+                      <p className="mt-0.5 text-xs sm:text-sm font-bold font-mono-tabular text-[#111827]">
+                        {formatPaymentTimestamp(req.createdAt)}
+                      </p>
+                      {req.paymentTimeNote && (
+                        <p className="mt-0.5 text-[11px] text-[#4B5563] truncate">
+                          User note: {req.paymentTimeNote}
+                        </p>
+                      )}
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-md border text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                        req.status === 'verified'
+                          ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]'
+                          : req.status === 'rejected'
+                            ? 'bg-[#FEF2F2] border-[#FECACA] text-[#DC2626]'
+                            : 'bg-[#FEF7E0] border-[#FDE68A] text-[#B45309]'
+                      }`}
+                    >
+                      {req.status === 'verified'
+                        ? 'Verified & Added'
+                        : req.status === 'rejected'
+                          ? 'Rejected'
+                          : 'Pending Verification'}
+                    </span>
+                  </div>
+
+                  {/* Middle Row: 12-Digit UTR with One-Tap Copy */}
+                  <div className="flex items-center justify-between gap-2 bg-white border border-[#E5E7EB] rounded-xl px-3 py-2.5">
+                    <div className="min-w-0">
+                      <span className="block text-[10px] font-semibold text-[#6B7280] uppercase">
+                        12-Digit UTR Number
+                      </span>
+                      <span className="text-sm sm:text-base font-bold font-mono-tabular tracking-wider text-[#111827] block truncate">
+                        {req.utr}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyUtr(req.utr)}
+                      className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[#E5E7EB] bg-[#F4F6F9] hover:bg-[#E8F0FE] text-xs font-semibold text-[#1A73E8] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                    >
+                      {copiedUtr === req.utr ? (
+                        <Check className="w-3.5 h-3.5 text-[#15803D]" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      <span>{copiedUtr === req.utr ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  </div>
+
+                  {/* Details Grid: Amount & Diamond Pack + User Name & Mobile */}
+                  <div className="grid grid-cols-2 gap-3 text-xs">
+                    <div className="min-w-0">
+                      <span className="block text-[11px] text-[#6B7280]">Amount &amp; Pack</span>
+                      <p className="mt-0.5 font-bold font-mono-tabular text-[#111827] truncate">
+                        {formatInr(req.amountInr)} · {req.diamonds} 💎
+                      </p>
+                      {req.countryCode !== 'IN' && (
+                        <p className="text-[11px] font-mono-tabular text-[#6B7280] truncate">
+                          ({formatLocalPrice(req.countryCode, req.amountLocal)})
+                        </p>
+                      )}
+                    </div>
+                    <div className="min-w-0 text-right">
+                      <span className="block text-[11px] text-[#6B7280]">User &amp; Mobile</span>
+                      <p className="mt-0.5 font-bold text-[#111827] truncate">{req.userName}</p>
+                      <p className="text-[11px] font-mono-tabular text-[#4B5563] truncate">
+                        {req.userMobile}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Action Buttons for Pending Requests */}
+                  {isPending && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleResolvePayment(req.id, 'verified')}
+                        className="min-h-[42px] px-3 py-2 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+                      >
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        <span>Verify &amp; Add Diamonds</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleResolvePayment(req.id, 'rejected')}
+                        className="min-h-[42px] px-3 py-2 rounded-xl bg-[#FEF2F2] border border-[#FECACA] hover:bg-[#FEE2E2] text-[#DC2626] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+                      >
+                        <X className="w-4 h-4 shrink-0" />
+                        <span>Reject (Invalid UTR)</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* 1. Host Search (Special ID -> Registered Mobile, Status, Earnings, KYC/Ban) */}
+      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#E5E7EB]">
+          <div>
+            <h3 className="text-base font-bold text-[#111827]">Host Search</h3>
+            <p className="text-xs text-[#4B5563]">
+              Search registered hosts by Special Host ID, Name, or Mobile Number.
+            </p>
+          </div>
+          <span className="text-xs font-medium text-[#6B7280] tabular-nums">
+            {searchResults.length} {searchResults.length === 1 ? 'host' : 'hosts'}
+          </span>
+        </div>
+
+        <div className="flex items-center border border-[#E5E7EB] rounded-xl px-3 bg-[#F9FAFB] focus-within:bg-white focus-within:border-[#1A73E8]">
+          <Search className="w-4 h-4 text-[#1A73E8] mr-2 shrink-0" />
+          <input
+            type="search"
+            value={hostSearch}
+            onChange={(e) => setHostSearch(e.target.value)}
+            placeholder="Search by Special Host ID, Name, or Mobile..."
+            className="w-full py-2.5 text-sm text-[#111827] bg-transparent placeholder-[#9CA3AF] focus:outline-none"
+          />
+          {hostSearch && (
+            <button
+              type="button"
+              onClick={() => setHostSearch('')}
+              className="text-xs font-semibold text-[#1A73E8] pl-2 shrink-0"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+
+        {searchResults.length === 0 ? (
+          <div className="py-8 text-center border border-dashed border-[#E5E7EB] rounded-xl bg-[#F9FAFB]">
+            <p className="text-sm font-semibold text-[#111827]">
+              {hosts.length === 0 ? 'No registered hosts yet' : 'No matching hosts found'}
+            </p>
+            <p className="mt-1 text-xs text-[#6B7280]">
+              {hosts.length === 0
+                ? 'Female users who complete registration appear here automatically.'
+                : 'Try a different Special ID, name, or mobile number.'}
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* Mobile Stacked Cards (< md): Zero horizontal clipping */}
+            <div className="md:hidden space-y-3">
+              {searchResults.map((host) => (
+                <div
+                  key={host.uid}
+                  className={`rounded-xl border p-3.5 space-y-3 ${
+                    host.isBanned
+                      ? 'border-[#FECACA] bg-[#FEF2F2]/60'
+                      : 'border-[#E5E7EB] bg-[#F9FAFB]'
+                  }`}
+                >
+                  {/* Row 1: Host & Special ID + Earnings */}
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <HostAvatar
+                        name={host.name}
+                        photoUrl={host.photoUrl}
+                        isOnline={host.isOnline && !host.isBanned}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-[#111827] truncate">{host.name}</p>
+                        <p className="text-xs font-mono-tabular font-semibold text-[#1A73E8] truncate">
+                          {host.specialId}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span className="block text-[10px] font-medium text-[#6B7280] uppercase">
+                        Earnings
+                      </span>
+                      <span className="text-sm font-bold font-mono-tabular text-[#111827]">
+                        {formatInr(host.earningsInr)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Row 2: Mobile Number & Status Grid */}
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#E5E7EB] text-xs">
+                    <div className="min-w-0">
+                      <span className="block text-[10px] font-medium text-[#6B7280]">
+                        Mobile Number
+                      </span>
+                      <span className="font-mono-tabular font-semibold text-[#111827] truncate block">
+                        {host.mobile ? `+91 ${host.mobile}` : 'Not linked'}
+                      </span>
+                    </div>
+                    <div className="min-w-0 text-right">
+                      <span className="block text-[10px] font-medium text-[#6B7280]">Status</span>
+                      <span className="tabular-nums font-semibold text-[#111827] block truncate">
+                        <span
+                          className={
+                            host.isBanned
+                              ? 'text-[#DC2626]'
+                              : host.isOnline
+                                ? 'text-[#15803D]'
+                                : 'text-[#6B7280]'
+                          }
+                        >
+                          {host.isBanned ? 'Banned' : host.isOnline ? 'Online' : 'Offline'}
+                        </span>
+                        {' · '}
+                        <span className="capitalize text-[#4B5563]">KYC {host.kycStatus}</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Row 3: Action Controls */}
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void adminUpdateHostStatus(host.uid, {
+                          kycStatus: host.kycStatus === 'verified' ? 'pending' : 'verified',
+                        })
+                      }
+                      className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1 ${
+                        host.kycStatus === 'verified'
+                          ? 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]'
+                          : 'border-[#E5E7EB] bg-white text-[#111827]'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">
+                        {host.kycStatus === 'verified' ? 'KYC Verified' : 'Approve KYC'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void adminUpdateHostStatus(host.uid, {
+                          isBanned: !host.isBanned,
+                          isOnline: host.isBanned ? host.isOnline : false,
+                        })
+                      }
+                      className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1 ${
+                        host.isBanned
+                          ? 'border-[#1A73E8] bg-[#E8F0FE] text-[#1A73E8]'
+                          : 'border-[#FECACA] bg-[#FEF2F2] text-[#DC2626]'
+                      }`}
+                    >
+                      <Ban className="w-3.5 h-3.5 shrink-0" />
+                      <span>{host.isBanned ? 'Unban' : 'Ban'}</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Table (md and up) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#E5E7EB] text-[#6B7280]">
+                    <th className="py-2.5 pr-3 font-semibold">Host &amp; Special ID</th>
+                    <th className="py-2.5 px-3 font-semibold">Mobile Number</th>
+                    <th className="py-2.5 px-3 font-semibold">Status</th>
+                    <th className="py-2.5 px-3 font-semibold">Earnings (₹)</th>
+                    <th className="py-2.5 pl-3 font-semibold text-right">KYC &amp; Ban Controls</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F3F4F6]">
+                  {searchResults.map((host) => (
+                    <tr key={host.uid} className={host.isBanned ? 'bg-[#FEF2F2]/60' : ''}>
+                      <td className="py-3 pr-3">
+                        <div className="flex items-center gap-2.5">
+                          <HostAvatar
+                            name={host.name}
+                            photoUrl={host.photoUrl}
+                            isOnline={host.isOnline && !host.isBanned}
+                            size="sm"
+                          />
+                          <div>
+                            <p className="font-bold text-[#111827]">{host.name}</p>
+                            <p className="font-mono-tabular font-semibold text-[#1A73E8]">
+                              {host.specialId}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 font-mono-tabular font-semibold text-[#111827]">
+                        {host.mobile ? `+91 ${host.mobile}` : 'Not linked'}
+                      </td>
+                      <td className="py-3 px-3 text-[#374151] tabular-nums">
+                        {host.age} yrs ·{' '}
+                        <span
+                          className={
+                            host.isOnline ? 'text-[#15803D] font-semibold' : 'text-[#6B7280]'
+                          }
+                        >
+                          {host.isOnline ? 'Online' : 'Offline'}
+                        </span>
+                        <div className="text-[11px] text-[#6B7280] capitalize">
+                          KYC: {host.kycStatus} {host.isBanned ? '· BANNED' : ''}
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 font-mono-tabular font-bold text-[#111827]">
+                        {formatInr(host.earningsInr)}
+                      </td>
+                      <td className="py-3 pl-3 text-right">
+                        <div className="inline-flex items-center gap-1.5 justify-end">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void adminUpdateHostStatus(host.uid, {
+                                kycStatus: host.kycStatus === 'verified' ? 'pending' : 'verified',
+                              })
+                            }
+                            className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
+                              host.kycStatus === 'verified'
+                                ? 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]'
+                                : 'border-[#E5E7EB] bg-white text-[#111827] hover:border-[#1A73E8]'
+                            }`}
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>
+                              {host.kycStatus === 'verified' ? 'KYC Verified' : 'Approve KYC'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void adminUpdateHostStatus(host.uid, {
+                                isBanned: !host.isBanned,
+                                isOnline: host.isBanned ? host.isOnline : false,
+                              })
+                            }
+                            className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
+                              host.isBanned
+                                ? 'border-[#1A73E8] bg-[#E8F0FE] text-[#1A73E8]'
+                                : 'border-[#FECACA] bg-[#FEF2F2] text-[#DC2626] hover:bg-[#FEE2E2]'
+                            }`}
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                            <span>{host.isBanned ? 'Unban' : 'Ban'}</span>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </section>
+
+      {/* 2. Dynamic Pricing & Diamond Controller */}
+      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5">
+        <div className="pb-4 border-b border-[#E5E7EB] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-bold text-[#111827]">
+              Dynamic Pricing &amp; Diamond Controller
+            </h3>
+            <p className="text-xs text-[#4B5563]">
+              Adjust Diamond pack quantity (e.g. 10 → 12 or 15) and edit India, Saudi Arabia, UAE, and Qatar prices in real time.
+            </p>
+          </div>
+          <span className="text-xs font-semibold text-[#1A73E8] inline-flex items-center gap-1 font-mono-tabular">
+            <DiamondIcon size={14} /> 1 Diamond = 1 Min Call
+          </span>
+        </div>
+
+        <form onSubmit={(e) => void handleSavePricing(e)} className="mt-4 space-y-5">
+          {/* Base Pack Quantity + Host Rate */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="p-4 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB]">
+              <label className="block text-xs font-bold text-[#111827] mb-2">
+                Base Pack Diamond Quantity
+              </label>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPackSize((n) => Math.max(1, n - 1))}
+                  aria-label="Decrease diamond pack size"
+                  className="min-w-[42px] min-h-[42px] rounded-xl bg-white border border-[#E5E7EB] flex items-center justify-center text-[#111827] hover:bg-[#F4F6F9]"
+                >
+                  <Minus className="w-4 h-4" />
+                </button>
+                <div className="flex-1 flex items-center justify-center gap-1.5 bg-white border border-[#E5E7EB] rounded-xl min-h-[42px] px-3">
+                  <DiamondIcon size={16} />
+                  <input
+                    type="number"
+                    min={1}
+                    max={1000}
+                    value={packSize}
+                    onChange={(e) => setPackSize(Math.max(1, Number(e.target.value)))}
+                    className="w-20 text-center text-base font-bold font-mono-tabular text-[#111827] focus:outline-none"
+                  />
+                  <span className="text-xs text-[#6B7280]">Diamonds</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPackSize((n) => Math.min(1000, n + 1))}
+                  aria-label="Increase diamond pack size"
+                  className="min-w-[42px] min-h-[42px] rounded-xl bg-white border border-[#E5E7EB] flex items-center justify-center text-[#111827] hover:bg-[#F4F6F9]"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="mt-2 flex items-center gap-1.5">
+                {[10, 12, 15, 20].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setPackSize(preset)}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold font-mono-tabular ${
+                      packSize === preset
+                        ? 'border-[#1A73E8] bg-[#E8F0FE] text-[#1A73E8]'
+                        : 'border-[#E5E7EB] bg-white text-[#4B5563]'
+                    }`}
+                  >
+                    {preset} 💎
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB]">
+              <label htmlFor="admin-host-rate" className="block text-xs font-bold text-[#111827] mb-2">
+                Host Payout Rate (₹ / minute)
+              </label>
+              <input
+                id="admin-host-rate"
+                type="number"
+                step="0.25"
+                min={0.5}
+                max={100}
+                value={hostRate}
+                onChange={(e) => setHostRate(Number(e.target.value))}
+                className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-white border border-[#E5E7EB] text-base font-bold font-mono-tabular text-[#111827] focus:outline-none focus:border-[#1A73E8]"
+              />
+              <p className="mt-2 text-xs text-[#4B5563]">
+                Default ₹3.00/min credited to Host wallet; remainder is retained as Admin profit.
+              </p>
+            </div>
+          </div>
+
+          {/* 4-Country Editable Price Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            {[
+              {
+                code: 'IN' as const,
+                val: indiaPrice,
+                setter: setIndiaPrice,
+                step: 1,
+                econ: indiaEcon,
+              },
+              {
+                code: 'SA' as const,
+                val: saudiPrice,
+                setter: setSaudiPrice,
+                step: 0.5,
+                econ: saudiEcon,
+              },
+              {
+                code: 'AE' as const,
+                val: uaePrice,
+                setter: setUaePrice,
+                step: 0.5,
+                econ: uaeEcon,
+              },
+              {
+                code: 'QA' as const,
+                val: qatarPrice,
+                setter: setQatarPrice,
+                step: 0.5,
+                econ: qatarEcon,
+              },
+            ].map(({ code, val, setter, step, econ }) => {
+              const c = COUNTRIES[code];
+              return (
+                <div key={code} className="p-4 rounded-xl bg-white border border-[#E5E7EB] space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-[#111827]">
+                      {c.flag} {c.name} ({c.dialCode})
+                    </span>
+                    <span className="text-[11px] font-mono-tabular text-[#6B7280]">{c.currency}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      step={step}
+                      min={1}
+                      value={val}
+                      onChange={(e) => setter(Number(e.target.value))}
+                      className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[#E5E7EB] text-sm font-bold font-mono-tabular text-[#111827] focus:outline-none focus:border-[#1A73E8]"
+                    />
+                  </div>
+                  <div className="text-[11px] text-[#4B5563] space-y-0.5 tabular-nums">
+                    <p>
+                      Pack: {draftPricing.diamondPackSize} 💎 ={' '}
+                      <strong className="text-[#111827]">{formatLocalPrice(code, val)}</strong>
+                    </p>
+                    <p className="text-[#15803D] font-semibold">
+                      Admin Margin: {formatInr(econ.adminProfitInr)}/min
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={savingPricing}
+              className="min-h-[44px] px-6 py-2.5 rounded-xl bg-[#1A73E8] text-white text-sm font-semibold hover:bg-[#1557B0] transition-colors disabled:opacity-60"
+            >
+              {savingPricing ? 'Updating Live Prices...' : 'Save & Publish Live Pricing'}
+            </button>
+          </div>
+        </form>
+      </section>
+
+      {/* 3. Payout Approval Queue & Financial Ledger */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Payout Approvals */}
+        <section className="lg:col-span-5 bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5">
+          <div className="pb-3 border-b border-[#E5E7EB] flex items-center justify-between">
+            <h3 className="text-base font-bold text-[#111827]">Host Payout Approvals</h3>
+            <span className="text-xs font-bold text-[#B45309] font-mono-tabular">
+              {pendingPayouts.length} Due
+            </span>
+          </div>
+
+          {payouts.length === 0 ? (
+            <div className="py-8 text-center text-xs text-[#6B7280]">
+              No payout requests yet.
+            </div>
+          ) : (
+            <div className="divide-y divide-[#F3F4F6] mt-2">
+              {payouts.map((p) => (
+                <div key={p.id} className="py-3.5 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[#111827] truncate">
+                        {p.hostName}{' '}
+                        <span className="font-mono-tabular text-xs text-[#1A73E8]">
+                          ({p.hostSpecialId})
+                        </span>
+                      </p>
+                      <p className="text-xs text-[#4B5563] font-mono-tabular truncate">
+                        UPI: {p.upiId} · Mob: {p.mobile}
+                      </p>
+                    </div>
+                    <span className="text-sm font-bold font-mono-tabular text-[#111827] shrink-0">
+                      {formatInr(p.amountInr)}
+                    </span>
+                  </div>
+
+                  {p.status === 'pending' ? (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void adminResolvePayout(p.id, 'approved')}
+                        className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#25D366] text-white text-xs font-semibold hover:bg-[#1FB858] inline-flex items-center gap-1"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Approve Payout</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void adminResolvePayout(p.id, 'rejected')}
+                        className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[#E5E7EB] text-[#374151] text-xs font-semibold hover:bg-[#FEF2F2] hover:text-[#DC2626] inline-flex items-center gap-1"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>Reject</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <p
+                      className={`text-xs font-semibold capitalize ${
+                        p.status === 'approved' ? 'text-[#15803D]' : 'text-[#DC2626]'
+                      }`}
+                    >
+                      Status: {p.status}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Financial Ledger */}
+        <section className="lg:col-span-7 bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5">
+          <h3 className="text-base font-bold text-[#111827] pb-3 border-b border-[#E5E7EB]">
+            Live Financial Ledger
+          </h3>
+          {ledger.length === 0 ? (
+            <div className="py-8 text-center text-xs text-[#6B7280]">
+              No transactions recorded yet.
+            </div>
+          ) : (
+            <>
+              {/* Mobile Stacked Cards (< md) */}
+              <div className="md:hidden divide-y divide-[#F3F4F6] mt-2">
+                {ledger.slice(0, 15).map((tx) => (
+                  <div key={tx.id} className="py-3 space-y-1.5 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-[#111827] truncate">{tx.userName}</p>
+                        <p className="text-[11px] text-[#6B7280] truncate">{tx.note}</p>
+                      </div>
+                      <div className="text-right font-mono-tabular shrink-0">
+                        <p className="font-semibold text-[#111827]">
+                          {formatLocalPrice(tx.countryCode, tx.amountLocal)}
+                        </p>
+                        <p className="text-[10px] text-[#6B7280]">{formatInr(tx.amountInr)}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] font-mono-tabular text-[#4B5563]">
+                      <span>Host: {formatInr(tx.hostEarnedInr)}</span>
+                      <span className="font-bold text-[#15803D]">
+                        Admin: +{formatInr(tx.adminProfitInr)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Desktop Table (md and up) */}
+              <div className="hidden md:block overflow-x-auto mt-2">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#E5E7EB] text-[#6B7280]">
+                      <th className="py-2.5 pr-3 font-semibold">Member &amp; Entry</th>
+                      <th className="py-2.5 px-3 font-semibold">Amount</th>
+                      <th className="py-2.5 px-3 font-semibold">Host Share</th>
+                      <th className="py-2.5 pl-3 font-semibold text-right">Admin Profit</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F3F4F6]">
+                    {ledger.slice(0, 15).map((tx) => (
+                      <tr key={tx.id}>
+                        <td className="py-3 pr-3">
+                          <p className="font-semibold text-[#111827]">{tx.userName}</p>
+                          <p className="text-[11px] text-[#6B7280]">{tx.note}</p>
+                        </td>
+                        <td className="py-3 px-3 font-mono-tabular font-semibold text-[#111827]">
+                          {formatLocalPrice(tx.countryCode, tx.amountLocal)}
+                          <div className="text-[10px] text-[#6B7280]">
+                            {formatInr(tx.amountInr)}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 font-mono-tabular text-[#374151]">
+                          {formatInr(tx.hostEarnedInr)}
+                        </td>
+                        <td className="py-3 pl-3 text-right font-mono-tabular font-bold text-[#15803D]">
+                          +{formatInr(tx.adminProfitInr)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+};
