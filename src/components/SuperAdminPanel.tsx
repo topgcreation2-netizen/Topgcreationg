@@ -60,6 +60,11 @@ export const SuperAdminPanel: React.FC = () => {
   const [canadaPackSize, setCanadaPackSize] = useState(pricing.canadaPackSize ?? 10);
   const [canadaPrice, setCanadaPrice] = useState(pricing.canadaPriceCad ?? 1.49);
   const [savingCanada, setSavingCanada] = useState(false);
+  const [philippinesPackSize, setPhilippinesPackSize] = useState(
+    pricing.philippinesPackSize ?? 10
+  );
+  const [philippinesPrice, setPhilippinesPrice] = useState(pricing.philippinesPricePhp ?? 55);
+  const [savingPhilippines, setSavingPhilippines] = useState(false);
   const [hostRate, setHostRate] = useState(pricing.hostRateInrPerMin);
   const [savingPricing, setSavingPricing] = useState(false);
 
@@ -71,6 +76,8 @@ export const SuperAdminPanel: React.FC = () => {
     setQatarPrice(pricing.qatarPriceQar);
     setCanadaPackSize(pricing.canadaPackSize ?? 10);
     setCanadaPrice(pricing.canadaPriceCad ?? 1.49);
+    setPhilippinesPackSize(pricing.philippinesPackSize ?? 10);
+    setPhilippinesPrice(pricing.philippinesPricePhp ?? 55);
     setHostRate(pricing.hostRateInrPerMin);
   }, [pricing]);
 
@@ -78,16 +85,19 @@ export const SuperAdminPanel: React.FC = () => {
 
   const searchResults = useMemo(() => {
     const q = hostSearch.trim().toLowerCase();
-    if (!q) return hosts.slice(0, 20);
-    return hosts
-      .filter(
-        (h) =>
-          h.specialId.toLowerCase().includes(q) ||
-          h.name.toLowerCase().includes(q) ||
-          h.mobile.includes(q)
-      )
-      .slice(0, 30);
+    if (!q) return hosts;
+    return hosts.filter(
+      (h) =>
+        h.specialId.toLowerCase().includes(q) ||
+        h.name.toLowerCase().includes(q) ||
+        h.mobile.includes(q)
+    );
   }, [hosts, hostSearch]);
+
+  const onlineHostsCount = useMemo(
+    () => hosts.filter((h) => !h.isBanned && h.isOnline).length,
+    [hosts]
+  );
 
   const hostStatsMap = useMemo(() => {
     const map = new Map<
@@ -169,6 +179,8 @@ export const SuperAdminPanel: React.FC = () => {
     qatarPriceQar: Math.max(1, Number(qatarPrice) || 3),
     canadaPackSize: Math.max(1, Math.round(Number(canadaPackSize) || 10)),
     canadaPriceCad: Number(Math.max(0.01, Number(canadaPrice) || 1.49).toFixed(2)),
+    philippinesPackSize: Math.max(1, Math.round(Number(philippinesPackSize) || 10)),
+    philippinesPricePhp: Number(Math.max(0.01, Number(philippinesPrice) || 55).toFixed(2)),
     hostRateInrPerMin: Math.max(0.5, Number(hostRate) || 3),
     updatedAt: pricing.updatedAt,
   };
@@ -178,6 +190,7 @@ export const SuperAdminPanel: React.FC = () => {
   const uaeEcon = calculateMinuteEconomics('AE', draftPricing);
   const qatarEcon = calculateMinuteEconomics('QA', draftPricing);
   const canadaEcon = calculateMinuteEconomics('CA', draftPricing);
+  const philippinesEcon = calculateMinuteEconomics('PH', draftPricing);
 
   const handleSavePricing = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -191,6 +204,8 @@ export const SuperAdminPanel: React.FC = () => {
         qatarPriceQar: draftPricing.qatarPriceQar,
         canadaPackSize: draftPricing.canadaPackSize,
         canadaPriceCad: draftPricing.canadaPriceCad,
+        philippinesPackSize: draftPricing.philippinesPackSize,
+        philippinesPricePhp: draftPricing.philippinesPricePhp,
         hostRateInrPerMin: draftPricing.hostRateInrPerMin,
       });
     } finally {
@@ -207,6 +222,18 @@ export const SuperAdminPanel: React.FC = () => {
       });
     } finally {
       setSavingCanada(false);
+    }
+  };
+
+  const handleSavePhilippines = async () => {
+    setSavingPhilippines(true);
+    try {
+      await adminSaveCountryPricing('PH', {
+        packSize: draftPricing.philippinesPackSize,
+        price: draftPricing.philippinesPricePhp,
+      });
+    } finally {
+      setSavingPhilippines(false);
     }
   };
 
@@ -277,6 +304,11 @@ export const SuperAdminPanel: React.FC = () => {
           Registered Hosts:{' '}
           <strong className="text-[#111827] font-mono-tabular">
             {hosts.length.toLocaleString('en-IN')}
+          </strong>
+          {' · '}
+          Online:{' '}
+          <strong className="text-[#15803D] font-mono-tabular">
+            {onlineHostsCount.toLocaleString('en-IN')}
           </strong>
         </div>
       </section>
@@ -493,7 +525,9 @@ export const SuperAdminPanel: React.FC = () => {
             </p>
           </div>
           <span className="text-xs font-medium text-[#6B7280] tabular-nums">
-            {searchResults.length} {searchResults.length === 1 ? 'host' : 'hosts'}
+            {hostSearch.trim()
+              ? `${searchResults.length} of ${hosts.length} ${hosts.length === 1 ? 'host' : 'hosts'}`
+              : `${hosts.length} ${hosts.length === 1 ? 'host' : 'hosts'}`}
           </span>
         </div>
 
@@ -797,7 +831,7 @@ export const SuperAdminPanel: React.FC = () => {
               Country Pricing Settings
             </h3>
             <p className="text-xs text-[#4B5563]">
-              Adjust Diamond pack quantity (e.g. 10 → 12 or 15) and edit India, Saudi Arabia, UAE, Qatar, and Canada prices in real time.
+              Adjust Diamond pack quantity (e.g. 10 → 12 or 15) and edit India, Saudi Arabia, UAE, Qatar, Canada, and Philippines prices in real time.
             </p>
           </div>
           <span className="text-xs font-semibold text-[#1A73E8] inline-flex items-center gap-1 font-mono-tabular">
@@ -1011,6 +1045,77 @@ export const SuperAdminPanel: React.FC = () => {
                   className="min-h-[38px] px-4 py-1.5 rounded-lg bg-[#1A73E8] text-white text-xs font-semibold hover:bg-[#1557B0] transition-colors disabled:opacity-60 whitespace-nowrap"
                 >
                   {savingCanada ? 'Saving...' : 'Save Canada'}
+                </button>
+              </div>
+            </div>
+
+            {/* Philippines (PH) Editable Minutes/Diamonds + Price (PHP) Card synced to country_pricing */}
+            <div className="p-4 rounded-xl bg-white border border-[#E5E7EB] space-y-2.5 sm:col-span-2 lg:col-span-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-[#111827]">
+                  {COUNTRIES.PH.flag} {COUNTRIES.PH.name} ({COUNTRIES.PH.dialCode})
+                </span>
+                <span className="text-[11px] font-mono-tabular text-[#6B7280]">
+                  {COUNTRIES.PH.currency} ({COUNTRIES.PH.symbol})
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label
+                    htmlFor="admin-philippines-pack"
+                    className="block text-[11px] font-semibold text-[#4B5563] mb-1"
+                  >
+                    Minutes / Diamonds
+                  </label>
+                  <input
+                    id="admin-philippines-pack"
+                    type="number"
+                    step={1}
+                    min={1}
+                    max={10000}
+                    value={philippinesPackSize}
+                    onChange={(e) => setPhilippinesPackSize(Math.max(1, Number(e.target.value)))}
+                    className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[#E5E7EB] text-sm font-bold font-mono-tabular text-[#111827] focus:outline-none focus:border-[#1A73E8]"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="admin-philippines-price"
+                    className="block text-[11px] font-semibold text-[#4B5563] mb-1"
+                  >
+                    Price (PHP ₱)
+                  </label>
+                  <input
+                    id="admin-philippines-price"
+                    type="number"
+                    step="0.01"
+                    min={0.01}
+                    max={100000}
+                    value={philippinesPrice}
+                    onChange={(e) => setPhilippinesPrice(Number(e.target.value))}
+                    className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[#E5E7EB] text-sm font-bold font-mono-tabular text-[#111827] focus:outline-none focus:border-[#1A73E8]"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <div className="text-[11px] text-[#4B5563] space-y-0.5 tabular-nums">
+                  <p>
+                    Pack: {draftPricing.philippinesPackSize} 💎 ={' '}
+                    <strong className="text-[#111827]">
+                      {formatLocalPrice('PH', draftPricing.philippinesPricePhp)}
+                    </strong>
+                  </p>
+                  <p className="text-[#15803D] font-semibold">
+                    Admin Margin: {formatInr(philippinesEcon.adminProfitInr)}/min
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={savingPhilippines}
+                  onClick={() => void handleSavePhilippines()}
+                  className="min-h-[38px] px-4 py-1.5 rounded-lg bg-[#1A73E8] text-white text-xs font-semibold hover:bg-[#1557B0] transition-colors disabled:opacity-60 whitespace-nowrap"
+                >
+                  {savingPhilippines ? 'Saving...' : 'Save Philippines'}
                 </button>
               </div>
             </div>

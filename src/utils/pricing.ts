@@ -5,7 +5,7 @@ export interface CountryMetadata {
   name: string;
   dialCode: string;
   flag: string;
-  currency: 'INR' | 'SAR' | 'AED' | 'QAR' | 'CAD';
+  currency: 'INR' | 'SAR' | 'AED' | 'QAR' | 'CAD' | 'PHP';
   symbol: string;
   inrExchangeRate: number; // Approximate live INR conversion for unified Admin ledger
 }
@@ -56,6 +56,15 @@ export const COUNTRIES: Record<CountryCode, CountryMetadata> = {
     symbol: '$',
     inrExchangeRate: 61.5,
   },
+  PH: {
+    code: 'PH',
+    name: 'Philippines',
+    dialCode: '+63',
+    flag: '🇵🇭',
+    currency: 'PHP',
+    symbol: '₱',
+    inrExchangeRate: 1.48,
+  },
 };
 
 export const COUNTRY_LIST: CountryMetadata[] = [
@@ -64,6 +73,7 @@ export const COUNTRY_LIST: CountryMetadata[] = [
   COUNTRIES.AE,
   COUNTRIES.QA,
   COUNTRIES.CA,
+  COUNTRIES.PH,
 ];
 
 export const DEFAULT_PRICING: PricingConfig = {
@@ -74,6 +84,8 @@ export const DEFAULT_PRICING: PricingConfig = {
   qatarPriceQar: 3,
   canadaPriceCad: 1.49,
   canadaPackSize: 10,
+  philippinesPricePhp: 55,
+  philippinesPackSize: 10,
   hostRateInrPerMin: 3,
   updatedAt: new Date().toISOString(),
 };
@@ -90,12 +102,17 @@ export function getCountryPackPrice(countryCode: CountryCode, pricing: PricingCo
       return pricing.qatarPriceQar;
     case 'CA':
       return pricing.canadaPriceCad ?? 1.49;
+    case 'PH':
+      return pricing.philippinesPricePhp ?? 55;
   }
 }
 
 export function getCountryPackSize(countryCode: CountryCode, pricing: PricingConfig): number {
   if (countryCode === 'CA') {
     return Math.max(1, pricing.canadaPackSize ?? pricing.diamondPackSize ?? 10);
+  }
+  if (countryCode === 'PH') {
+    return Math.max(1, pricing.philippinesPackSize ?? pricing.diamondPackSize ?? 10);
   }
   return Math.max(1, pricing.diamondPackSize);
 }
@@ -104,6 +121,9 @@ export function formatLocalPrice(countryCode: CountryCode, amount: number): stri
   const meta = COUNTRIES[countryCode];
   if (countryCode === 'CA') {
     return `$${amount.toFixed(2)} CAD`;
+  }
+  if (countryCode === 'PH') {
+    return `₱${amount.toFixed(2)} PHP`;
   }
   const rounded = Number.isInteger(amount) ? amount.toString() : amount.toFixed(2);
   return countryCode === 'IN' ? `₹${rounded}` : `${rounded} ${meta.currency}`;

@@ -18,6 +18,7 @@ import {
   formatInr,
   formatLocalPrice,
   getCountryPackPrice,
+  getCountryPackSize,
 } from '../utils/pricing';
 import { formatPaymentTimestamp } from '../utils/time';
 import { DiamondIcon } from './TopGLogo';
@@ -88,7 +89,7 @@ export const RechargeModal: React.FC<RechargeModalProps> = ({
   if (!open || !currentUser) return null;
 
   const selectedCountry = currentUser.countryCode;
-  const basePackDiamonds = pricing.diamondPackSize;
+  const basePackDiamonds = getCountryPackSize(selectedCountry, pricing);
   const basePackPrice = getCountryPackPrice(selectedCountry, pricing);
   const activeCountryMeta = COUNTRIES[selectedCountry];
   const selectedDiamonds = basePackDiamonds * selectedMult;

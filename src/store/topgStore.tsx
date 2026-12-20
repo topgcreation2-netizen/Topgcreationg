@@ -37,7 +37,9 @@ import {
   calculateMinuteEconomics,
   COUNTRIES,
   DEFAULT_PRICING,
+  formatLocalPrice,
   getCountryPackPrice,
+  getCountryPackSize,
 } from '../utils/pricing';
 import { extractTimestampIso } from '../utils/time';
 
@@ -266,6 +268,12 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
               qatarPriceQar: Number(data.qatarPriceQar ?? 3),
               canadaPriceCad: Number(data.canadaPriceCad ?? prev.pricing.canadaPriceCad ?? 1.49),
               canadaPackSize: Number(data.canadaPackSize ?? prev.pricing.canadaPackSize ?? 10),
+              philippinesPricePhp: Number(
+                data.philippinesPricePhp ?? prev.pricing.philippinesPricePhp ?? 55
+              ),
+              philippinesPackSize: Number(
+                data.philippinesPackSize ?? prev.pricing.philippinesPackSize ?? 10
+              ),
               hostRateInrPerMin: Number(data.hostRateInrPerMin ?? 3),
               updatedAt: new Date().toISOString(),
             },
@@ -296,6 +304,11 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
               if (Number.isFinite(packSize) && packSize >= 1) {
                 nextPricing.canadaPackSize = Math.round(packSize);
               }
+            } else if (code === 'PH') {
+              nextPricing.philippinesPricePhp = price;
+              if (Number.isFinite(packSize) && packSize >= 1) {
+                nextPricing.philippinesPackSize = Math.round(packSize);
+              }
             } else if (code === 'IN') {
               nextPricing.indiaPriceInr = price;
             } else if (code === 'SA') {
@@ -317,13 +330,21 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     );
 
-    // Fetch real registered female hosts directly from Firestore (bounded to 50)
-    const hostsQuery = query(
-      collection(db, 'publicProfiles'),
-      where('role', '==', 'host'),
-      where('isBanned', '==', false),
-      limit(50)
-    );
+    // Fetch real registered female hosts directly from Firestore.
+    // Verified Admin fetches ALL female profiles (including banned) up to 500 so panel counts match Firestore exactly.
+    const isFirebaseAdmin = firebaseUser.email === 'a24976150@gmail.com';
+    const hostsQuery = isFirebaseAdmin
+      ? query(
+          collection(db, 'publicProfiles'),
+          where('gender', '==', 'Female'),
+          limit(500)
+        )
+      : query(
+          collection(db, 'publicProfiles'),
+          where('role', '==', 'host'),
+          where('isBanned', '==', false),
+          limit(50)
+        );
     const unsubHosts = onSnapshot(
       hostsQuery,
       (snap) => {
@@ -782,14 +803,37 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [authReady, firebaseUser]);
 
-  // 100% Real Registered Hosts Only (from Firestore + real registered female accounts)
+  // 100% Real Registered Hosts Only (Firestore + all completed real Female accounts, deduplicated by uid)
   const hosts = useMemo<HostDirectoryItem[]>(() => {
     const map = new Map<string, HostDirectoryItem>();
     for (const h of state.registeredHosts) {
       map.set(h.uid, { ...h, ...(state.hostOverrides[h.uid] ?? {}) });
     }
+    for (const acc of Object.values(state.accounts)) {
+      if (acc.gender === 'Female' && acc.profileCompleted && !acc.isAdmin) {
+        const existing = map.get(acc.uid);
+        const merged: HostDirectoryItem = {
+          uid: acc.uid,
+          name: existing?.name || acc.name || 'Host',
+          age: existing?.age ?? acc.age,
+          gender: 'Female',
+          specialId: existing?.specialId || acc.specialId || '',
+          mobile: existing?.mobile || acc.mobile || acc.guestId || '',
+          photoUrl: existing?.photoUrl || acc.photoUrl || '',
+          city: existing?.city || acc.city || '',
+          languages: existing?.languages || acc.languages || '',
+          isOnline: existing?.isOnline ?? acc.isOnline,
+          kycStatus: existing?.kycStatus ?? acc.kycStatus,
+          isBanned: existing?.isBanned ?? acc.isBanned,
+          earningsInr: existing?.earningsInr ?? acc.earningsInr,
+          totalCalls: existing?.totalCalls ?? acc.totalCalls,
+          rating: existing?.rating ?? 5.0,
+        };
+        map.set(acc.uid, { ...merged, ...(state.hostOverrides[acc.uid] ?? {}) });
+      }
+    }
     return Array.from(map.values());
-  }, [state.registeredHosts, state.hostOverrides]);
+  }, [state.registeredHosts, state.accounts, state.hostOverrides]);
 
   const resolvedFriendRequests = useMemo<FriendRequestRecord[]>(() => {
     if (!currentUser) return [];
@@ -1054,11 +1098,38 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         updatedAt: now,
       };
 
-      setState((prev) => ({
-        ...prev,
-        accounts: { ...prev.accounts, [uid]: mergedAccount },
-        currentUid: uid,
-      }));
+      setState((prev) => {
+        let nextRegisteredHosts = prev.registeredHosts;
+        if (mergedAccount.gender === 'Female' && mergedAccount.profileCompleted) {
+          const hostEntry: HostDirectoryItem = {
+            uid: mergedAccount.uid,
+            name: mergedAccount.name || 'Host',
+            age: mergedAccount.age,
+            gender: 'Female',
+            specialId: mergedAccount.specialId,
+            mobile: mergedAccount.mobile || mergedAccount.guestId || '',
+            photoUrl: mergedAccount.photoUrl,
+            city: mergedAccount.city,
+            languages: mergedAccount.languages,
+            isOnline: mergedAccount.isOnline,
+            kycStatus: mergedAccount.kycStatus,
+            isBanned: mergedAccount.isBanned,
+            earningsInr: mergedAccount.earningsInr,
+            totalCalls: mergedAccount.totalCalls,
+            rating: 5.0,
+          };
+          nextRegisteredHosts = [
+            hostEntry,
+            ...prev.registeredHosts.filter((h) => h.uid !== mergedAccount.uid),
+          ];
+        }
+        return {
+          ...prev,
+          accounts: { ...prev.accounts, [uid]: mergedAccount },
+          registeredHosts: nextRegisteredHosts,
+          currentUid: uid,
+        };
+      });
       showToast(
         isNewPrivate
           ? 'Connected! 4 Free Diamonds (4 mins trial) added.'
@@ -1272,7 +1343,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     async (packMultiplier: number, _countryCode: CountryCode) => {
       if (!currentUser) return;
       const lockedCountry = currentUser.countryCode;
-      const diamondsToAdd = state.pricing.diamondPackSize * packMultiplier;
+      const diamondsToAdd = getCountryPackSize(lockedCountry, state.pricing) * packMultiplier;
       const localPrice = getCountryPackPrice(lockedCountry, state.pricing) * packMultiplier;
       const countryMeta = COUNTRIES[lockedCountry];
       const amountInr = Number((localPrice * countryMeta.inrExchangeRate).toFixed(2));
@@ -1370,7 +1441,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       const lockedCountry = currentUser.countryCode;
-      const diamonds = state.pricing.diamondPackSize * input.packMultiplier;
+      const diamonds = getCountryPackSize(lockedCountry, state.pricing) * input.packMultiplier;
       const localPrice = getCountryPackPrice(lockedCountry, state.pricing) * input.packMultiplier;
       const countryMeta = COUNTRIES[lockedCountry];
       const amountInr = Number((localPrice * countryMeta.inrExchangeRate).toFixed(2));
@@ -1931,10 +2002,19 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         1,
         Math.round(Number(nextPricing.canadaPackSize ?? state.pricing.canadaPackSize ?? 10))
       );
+      const normalizedPhPrice = Number(
+        nextPricing.philippinesPricePhp ?? state.pricing.philippinesPricePhp ?? 55
+      );
+      const normalizedPhPack = Math.max(
+        1,
+        Math.round(Number(nextPricing.philippinesPackSize ?? state.pricing.philippinesPackSize ?? 10))
+      );
       const payload = {
         ...nextPricing,
         canadaPriceCad: normalizedCanadaPrice,
         canadaPackSize: normalizedCanadaPack,
+        philippinesPricePhp: normalizedPhPrice,
+        philippinesPackSize: normalizedPhPack,
       };
       const updated: PricingConfig = {
         ...payload,
@@ -1956,6 +2036,13 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
               price: normalizedCanadaPrice,
               updatedAt: serverTimestamp(),
             }),
+            setDoc(doc(db, 'country_pricing', 'PH'), {
+              countryCode: 'PH',
+              currency: 'PHP',
+              packSize: normalizedPhPack,
+              price: normalizedPhPrice,
+              updatedAt: serverTimestamp(),
+            }),
           ]);
         } catch (error) {
           handleFirestoreError(error, OperationType.WRITE, 'appConfig/pricing');
@@ -1964,7 +2051,14 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       showToast('Live Diamond pack & multi-country prices updated.');
     },
-    [currentUser, state.pricing.canadaPriceCad, state.pricing.canadaPackSize, showToast]
+    [
+      currentUser,
+      state.pricing.canadaPriceCad,
+      state.pricing.canadaPackSize,
+      state.pricing.philippinesPricePhp,
+      state.pricing.philippinesPackSize,
+      showToast,
+    ]
   );
 
   const adminSaveCountryPricing = useCallback(
@@ -1983,6 +2077,9 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (countryCode === 'CA') {
           nextPricing.canadaPackSize = cleanPack;
           nextPricing.canadaPriceCad = cleanPrice;
+        } else if (countryCode === 'PH') {
+          nextPricing.philippinesPackSize = cleanPack;
+          nextPricing.philippinesPricePhp = cleanPrice;
         } else if (countryCode === 'IN') {
           nextPricing.indiaPriceInr = cleanPrice;
           nextPricing.diamondPackSize = cleanPack;
@@ -2013,7 +2110,9 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
 
-      showToast(`${meta.flag} ${meta.name} pricing saved: ${cleanPack} 💎 = ${countryCode === 'CA' ? `$${cleanPrice.toFixed(2)} CAD` : `${cleanPrice} ${meta.currency}`}`);
+      showToast(
+        `${meta.flag} ${meta.name} pricing saved: ${cleanPack} 💎 = ${formatLocalPrice(countryCode, cleanPrice)}`
+      );
     },
     [currentUser, showToast]
   );

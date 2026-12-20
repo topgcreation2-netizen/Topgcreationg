@@ -46,7 +46,7 @@ service cloud.firestore {
     }
 
     function isValidCountry(code) {
-      return code is string && code in ['IN', 'SA', 'AE', 'QA', 'CA'];
+      return code is string && code in ['IN', 'SA', 'AE', 'QA', 'CA', 'PH'];
     }
 
     // =========================================================
@@ -211,7 +211,7 @@ service cloud.firestore {
       data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 60 &&
       data.userMobile is string && data.userMobile.size() <= 32 &&
       isValidCountry(data.countryCode) &&
-      data.currency is string && data.currency in ['INR', 'SAR', 'AED', 'QAR', 'CAD'] &&
+      data.currency is string && data.currency in ['INR', 'SAR', 'AED', 'QAR', 'CAD', 'PHP'] &&
       data.amountLocal is number && data.amountLocal >= 1 && data.amountLocal <= 1000000 &&
       data.amountInr is number && data.amountInr >= 1 && data.amountInr <= 10000000 &&
       data.diamonds is number && data.diamonds >= 1 && data.diamonds <= 1000000 &&
@@ -237,6 +237,7 @@ service cloud.firestore {
       data.keys().hasOnly([
         'diamondPackSize', 'indiaPriceInr', 'saudiPriceSar',
         'uaePriceAed', 'qatarPriceQar', 'canadaPriceCad', 'canadaPackSize',
+        'philippinesPricePhp', 'philippinesPackSize',
         'hostRateInrPerMin', 'updatedAt'
       ]) &&
       data.diamondPackSize is number && data.diamondPackSize >= 1 && data.diamondPackSize <= 10000 &&
@@ -246,6 +247,8 @@ service cloud.firestore {
       data.qatarPriceQar is number && data.qatarPriceQar >= 1 && data.qatarPriceQar <= 10000 &&
       (!('canadaPriceCad' in data) || (data.canadaPriceCad is number && data.canadaPriceCad >= 0.01 && data.canadaPriceCad <= 10000)) &&
       (!('canadaPackSize' in data) || (data.canadaPackSize is number && data.canadaPackSize >= 1 && data.canadaPackSize <= 10000)) &&
+      (!('philippinesPricePhp' in data) || (data.philippinesPricePhp is number && data.philippinesPricePhp >= 0.01 && data.philippinesPricePhp <= 100000)) &&
+      (!('philippinesPackSize' in data) || (data.philippinesPackSize is number && data.philippinesPackSize >= 1 && data.philippinesPackSize <= 10000)) &&
       data.hostRateInrPerMin is number && data.hostRateInrPerMin >= 0.5 && data.hostRateInrPerMin <= 1000 &&
       data.updatedAt is timestamp;
     }
@@ -259,7 +262,7 @@ service cloud.firestore {
       ]) &&
       isValidCountry(data.countryCode) &&
       data.countryCode == docId &&
-      data.currency is string && data.currency in ['INR', 'SAR', 'AED', 'QAR', 'CAD'] &&
+      data.currency is string && data.currency in ['INR', 'SAR', 'AED', 'QAR', 'CAD', 'PHP'] &&
       data.packSize is number && data.packSize >= 1 && data.packSize <= 10000 &&
       data.price is number && data.price >= 0.01 && data.price <= 100000 &&
       data.updatedAt is timestamp;
@@ -278,7 +281,7 @@ service cloud.firestore {
       data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 60 &&
       data.type is string && data.type in ['recharge', 'call_billing', 'payout'] &&
       isValidCountry(data.countryCode) &&
-      data.currency is string && data.currency in ['INR', 'SAR', 'AED', 'QAR', 'CAD'] &&
+      data.currency is string && data.currency in ['INR', 'SAR', 'AED', 'QAR', 'CAD', 'PHP'] &&
       data.amountLocal is number && data.amountLocal >= 0 && data.amountLocal <= 1000000 &&
       data.amountInr is number && data.amountInr >= 0 && data.amountInr <= 10000000 &&
       data.diamonds is number && data.diamonds >= 0 && data.diamonds <= 1000000 &&

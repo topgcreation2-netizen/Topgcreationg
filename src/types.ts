@@ -1,4 +1,4 @@
-export type CountryCode = 'IN' | 'SA' | 'AE' | 'QA' | 'CA';
+export type CountryCode = 'IN' | 'SA' | 'AE' | 'QA' | 'CA' | 'PH';
 export type Gender = 'Male' | 'Female';
 export type UserRole = 'user' | 'host' | 'admin';
 export type CallType = 'voice' | 'video';
@@ -144,7 +144,7 @@ export interface PaymentRequestRecord {
   userName: string;
   userMobile: string;
   countryCode: CountryCode;
-  currency: 'INR' | 'SAR' | 'AED' | 'QAR' | 'CAD';
+  currency: 'INR' | 'SAR' | 'AED' | 'QAR' | 'CAD' | 'PHP';
   amountLocal: number;
   amountInr: number;
   diamonds: number;
@@ -162,13 +162,15 @@ export interface PricingConfig {
   qatarPriceQar: number;   // Default 3
   canadaPriceCad?: number; // Default 1.49
   canadaPackSize?: number; // Default 10
+  philippinesPricePhp?: number; // Default 55
+  philippinesPackSize?: number; // Default 10
   hostRateInrPerMin: number; // Default 3.00
   updatedAt: string;
 }
 
 export interface CountryPricingRecord {
   countryCode: CountryCode;
-  currency: 'INR' | 'SAR' | 'AED' | 'QAR' | 'CAD';
+  currency: 'INR' | 'SAR' | 'AED' | 'QAR' | 'CAD' | 'PHP';
   packSize: number;
   price: number;
   updatedAt: string;
@@ -180,7 +182,7 @@ export interface LedgerRecord {
   userName: string;
   type: 'recharge' | 'call_billing' | 'payout';
   countryCode: CountryCode;
-  currency: 'INR' | 'SAR' | 'AED' | 'QAR' | 'CAD';
+  currency: 'INR' | 'SAR' | 'AED' | 'QAR' | 'CAD' | 'PHP';
   amountLocal: number;
   amountInr: number;
   diamonds: number;
