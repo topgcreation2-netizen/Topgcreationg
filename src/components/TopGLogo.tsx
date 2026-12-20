@@ -26,35 +26,30 @@ export const DiamondIcon: React.FC<DiamondIconProps> = ({ className = '', size =
   </svg>
 );
 
+export const TOPG_LOGO_SRC = '/assets/aistudio/IMG_a5625fc0-78e0-45da-80fd-30922b0f0ec4_10dec334.jpg';
+
 interface TopGLogoProps {
   compact?: boolean;
 }
 
 /**
- * Flat-vector Royal Blue (#1A73E8) "G" mark + simple Sky Blue (#00A8E8) Diamond + TopG title.
+ * TopG brand mark displaying the uploaded blue "G" with diamond emblem + TopG wordmark.
  */
 export const TopGLogo: React.FC<TopGLogoProps> = ({ compact = false }) => (
   <div className="inline-flex items-center gap-2 whitespace-nowrap shrink-0 select-none">
-    <svg
-      width={compact ? 30 : 34}
-      height={compact ? 30 : 34}
-      viewBox="0 0 36 36"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-      className="shrink-0"
+    <div
+      className={`relative overflow-hidden rounded-lg bg-white shrink-0 ${
+        compact ? 'w-8 h-8' : 'w-9 h-9'
+      }`}
     >
-      <rect width="36" height="36" rx="9" fill="#1A73E8" />
-      <path
-        d="M18.4 10.2C14.1 10.2 10.8 13.5 10.8 18C10.8 22.5 14.1 25.8 18.6 25.8C22.4 25.8 25.2 23.3 25.4 19.3V17.1H18.4V20.1H22.1C21.7 21.8 20.4 22.8 18.6 22.8C15.9 22.8 14.1 20.8 14.1 18C14.1 15.2 15.9 13.2 18.5 13.2C20 13.2 21.2 13.8 22 14.8L24.3 12.6C22.9 11 20.9 10.2 18.4 10.2Z"
-        fill="#FFFFFF"
+      <img
+        src={TOPG_LOGO_SRC}
+        alt="TopG logo"
+        className="absolute max-w-none w-[225%] h-auto left-[-62.5%] top-[-73%] pointer-events-none select-none mix-blend-multiply"
       />
-    </svg>
-    <div className="inline-flex items-center gap-1.5">
-      <span className={`${compact ? 'text-lg' : 'text-xl'} font-bold tracking-tight text-[#111827]`}>
-        TopG
-      </span>
-      <DiamondIcon size={compact ? 17 : 19} />
     </div>
+    <span className={`${compact ? 'text-lg' : 'text-xl'} font-bold tracking-tight text-[#111827]`}>
+      Top<span className="text-[#1A73E8]">G</span>
+    </span>
   </div>
 );

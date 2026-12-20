@@ -6,15 +6,15 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Lock,
   RefreshCw,
   ShieldCheck,
   X,
 } from 'lucide-react';
 import { useTopG } from '../store/topgStore';
-import type { CountryCode, PaymentRequestRecord } from '../types';
+import type { PaymentRequestRecord } from '../types';
 import {
   COUNTRIES,
-  COUNTRY_LIST,
   formatInr,
   formatLocalPrice,
   getCountryPackPrice,
@@ -52,10 +52,7 @@ export const RechargeModal: React.FC<RechargeModalProps> = ({
   onOpenWalletHistory,
   reason,
 }) => {
-  const { currentUser, pricing, submitPaymentRequest, updateCountry } = useTopG();
-  const [selectedCountry, setSelectedCountry] = useState<CountryCode>(
-    currentUser?.countryCode ?? 'IN'
-  );
+  const { currentUser, pricing, submitPaymentRequest } = useTopG();
   const [selectedMult, setSelectedMult] = useState<number>(1);
   const [step, setStep] = useState<'select_pack' | 'enter_utr' | 'submitted'>('select_pack');
   const [secondsLeft, setSecondsLeft] = useState<number>(PAYMENT_SESSION_SECONDS);
@@ -66,17 +63,16 @@ export const RechargeModal: React.FC<RechargeModalProps> = ({
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [submittedRecord, setSubmittedRecord] = useState<PaymentRequestRecord | null>(null);
 
-  // Sync country and reset modal cleanly whenever opened
+  // Reset modal cleanly whenever opened
   useEffect(() => {
     if (!open) return;
-    setSelectedCountry(currentUser?.countryCode ?? 'IN');
     setStep('select_pack');
     setSecondsLeft(PAYMENT_SESSION_SECONDS);
     setUtr('');
     setPaymentTimeNote('');
     setErrorMsg(null);
     setSubmittedRecord(null);
-  }, [open, currentUser?.countryCode]);
+  }, [open]);
 
   // Subtle 5-minute payment session countdown active on the UPI UTR step
   useEffect(() => {
@@ -91,6 +87,7 @@ export const RechargeModal: React.FC<RechargeModalProps> = ({
 
   if (!open || !currentUser) return null;
 
+  const selectedCountry = currentUser.countryCode;
   const basePackDiamonds = pricing.diamondPackSize;
   const basePackPrice = getCountryPackPrice(selectedCountry, pricing);
   const activeCountryMeta = COUNTRIES[selectedCountry];
@@ -100,11 +97,6 @@ export const RechargeModal: React.FC<RechargeModalProps> = ({
     (selectedLocalPrice * activeCountryMeta.inrExchangeRate).toFixed(2)
   );
   const sessionExpired = secondsLeft <= 0;
-
-  const handleCountryChange = (code: CountryCode) => {
-    setSelectedCountry(code);
-    void updateCountry(code);
-  };
 
   const handleProceedToPayment = () => {
     setSecondsLeft(PAYMENT_SESSION_SECONDS);
@@ -223,26 +215,14 @@ export const RechargeModal: React.FC<RechargeModalProps> = ({
               <span className="text-xs font-medium text-[#1A73E8]">1 Diamond = 1 Min Call</span>
             </div>
 
-            <div className="mt-4">
-              <span className="block text-xs font-semibold text-[#4B5563] mb-2">
-                Select Billing Country
+            <div className="mt-4 px-3.5 py-2.5 rounded-xl bg-[#F4F6F9] border border-[#E5E7EB] flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-[#111827]">
+                {activeCountryMeta.flag} {activeCountryMeta.name} ({activeCountryMeta.currency})
               </span>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {COUNTRY_LIST.map((c) => (
-                  <button
-                    key={c.code}
-                    type="button"
-                    onClick={() => handleCountryChange(c.code)}
-                    className={`min-h-[42px] px-2.5 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap ${
-                      selectedCountry === c.code
-                        ? 'border-[#1A73E8] bg-[#E8F0FE] text-[#1A73E8]'
-                        : 'border-[#E5E7EB] bg-white text-[#374151] hover:bg-[#F9FAFB]'
-                    }`}
-                  >
-                    {c.flag} {c.code} ({c.currency})
-                  </button>
-                ))}
-              </div>
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6B7280] whitespace-nowrap">
+                <Lock className="w-3 h-3" />
+                <span>Locked to account</span>
+              </span>
             </div>
 
             <div className="mt-5 grid grid-cols-2 gap-3">

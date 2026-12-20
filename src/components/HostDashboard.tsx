@@ -5,12 +5,14 @@ import {
   IndianRupee,
   PhoneCall,
   Power,
+  Share2,
   ShieldCheck,
   Wallet,
   X,
 } from 'lucide-react';
 import { useTopG } from '../store/topgStore';
 import { formatInr } from '../utils/pricing';
+import { formatPaymentTimestamp } from '../utils/time';
 import { HostAvatar } from './HostAvatar';
 
 export const HostDashboard: React.FC = () => {
@@ -26,7 +28,9 @@ export const HostDashboard: React.FC = () => {
     showToast,
   } = useTopG();
 
+  const [payoutMethod, setPayoutMethod] = useState<'upi' | 'bank'>('upi');
   const [upiId, setUpiId] = useState(currentUser?.upiId || '');
+  const [bankDetails, setBankDetails] = useState('');
   const [amountInput, setAmountInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -48,12 +52,41 @@ export const HostDashboard: React.FC = () => {
 
   if (!currentUser) return null;
 
+  const pendingPayoutTotal = myPayouts
+    .filter((p) => p.status === 'pending')
+    .reduce((sum, p) => sum + p.amountInr, 0);
+  const paidPayoutTotal = myPayouts
+    .filter((p) => p.status === 'paid' || p.status === 'approved')
+    .reduce((sum, p) => sum + p.amountInr, 0);
+  const availableToRequest = Math.max(
+    0,
+    Number((currentUser.earningsInr - pendingPayoutTotal).toFixed(2))
+  );
+
   const handleCopyId = () => {
     if (!currentUser.specialId) return;
     void navigator.clipboard?.writeText(currentUser.specialId);
     setCopied(true);
     showToast(`Copied Special Host ID: ${currentUser.specialId}`);
     window.setTimeout(() => setCopied(false), 1800);
+  };
+
+  const handleShareId = async () => {
+    if (!currentUser.specialId) return;
+    const shareText = `Call me on TopG! My Special Host ID: ${currentUser.specialId}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: 'TopG Special Host ID',
+          text: shareText,
+        });
+        return;
+      } catch {
+        // User cancelled share or browser blocked it — fall through to clipboard
+      }
+    }
+    void navigator.clipboard?.writeText(shareText);
+    showToast(`Special Host ID copied — share it anytime: ${currentUser.specialId}`);
   };
 
   const handleWithdraw = async (e: React.FormEvent) => {
@@ -64,13 +97,17 @@ export const HostDashboard: React.FC = () => {
       setFormError('Enter a valid withdrawal amount in ₹.');
       return;
     }
+    const details = payoutMethod === 'upi' ? upiId : bankDetails;
     setSubmitting(true);
     try {
-      const res = await requestUpiPayout(upiId, amt);
+      const res = await requestUpiPayout(details, amt, payoutMethod);
       if (!res.ok && res.error) {
         setFormError(res.error);
       } else {
         setAmountInput('');
+        if (payoutMethod === 'bank') {
+          setBankDetails('');
+        }
       }
     } finally {
       setSubmitting(false);
@@ -102,14 +139,24 @@ export const HostDashboard: React.FC = () => {
                   {currentUser.specialId || 'TG-PENDING'}
                 </span>
                 {currentUser.specialId && (
-                  <button
-                    type="button"
-                    onClick={handleCopyId}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#E5E7EB] text-xs font-semibold text-[#374151] hover:bg-[#F4F6F9]"
-                  >
-                    {copied ? <Check className="w-3.5 h-3.5 text-[#15803D]" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copied ? 'Copied' : 'Copy'}</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleCopyId}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#E5E7EB] text-xs font-semibold text-[#374151] hover:bg-[#F4F6F9]"
+                    >
+                      {copied ? <Check className="w-3.5 h-3.5 text-[#15803D]" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copied ? 'Copied' : 'Copy'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleShareId()}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#BAE6FD] bg-[#F0F9FF] text-xs font-semibold text-[#1A73E8] hover:bg-[#E0F2FE]"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>Share ID</span>
+                    </button>
+                  </>
                 )}
               </div>
               <p className="mt-1 text-xs text-[#6B7280]">
@@ -190,30 +237,101 @@ export const HostDashboard: React.FC = () => {
 
       {/* Two-Column Grid: Withdraw to UPI + Friend Permission Manager */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Withdraw to UPI Form */}
+        {/* Withdraw Earnings Form (UPI ID or Bank Account / IFSC) */}
         <section className="lg:col-span-6 bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-4">
           <div className="pb-3 border-b border-[#E5E7EB]">
-            <h3 className="text-base font-bold text-[#111827]">Withdraw to UPI</h3>
+            <h3 className="text-base font-bold text-[#111827]">Withdraw Earnings</h3>
             <p className="text-xs text-[#4B5563]">
-              Instant transfer to Paytm, PhonePe, Google Pay, or BHIM UPI upon Admin approval.
+              Enter your UPI ID or Bank Account / IFSC to request payout. Balance deducts once Admin marks it Paid.
             </p>
           </div>
 
-          <form onSubmit={(e) => void handleWithdraw(e)} className="space-y-3.5">
-            <div>
-              <label htmlFor="host-upi" className="block text-xs font-semibold text-[#374151] mb-1.5">
-                Your UPI ID
-              </label>
-              <input
-                id="host-upi"
-                type="text"
-                value={upiId}
-                onChange={(e) => setUpiId(e.target.value)}
-                placeholder="e.g., ananya@okaxis or 9820411201@ybl"
-                className="w-full min-h-[44px] px-3 py-2.5 rounded-xl border border-[#E5E7EB] text-sm text-[#111827] focus:outline-none focus:border-[#1A73E8]"
-                required
-              />
+          <div className="grid grid-cols-3 gap-2 text-center text-xs">
+            <div className="p-2.5 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB]">
+              <span className="block text-[10px] font-medium text-[#6B7280]">Available</span>
+              <span className="font-bold font-mono-tabular text-[#111827]">
+                {formatInr(availableToRequest)}
+              </span>
             </div>
+            <div className="p-2.5 rounded-xl bg-[#FEF7E0]/60 border border-[#FDE68A]">
+              <span className="block text-[10px] font-medium text-[#92400E]">Pending</span>
+              <span className="font-bold font-mono-tabular text-[#B45309]">
+                {formatInr(pendingPayoutTotal)}
+              </span>
+            </div>
+            <div className="p-2.5 rounded-xl bg-[#F0FDF4] border border-[#BBF7D0]">
+              <span className="block text-[10px] font-medium text-[#166534]">Paid</span>
+              <span className="font-bold font-mono-tabular text-[#15803D]">
+                {formatInr(paidPayoutTotal)}
+              </span>
+            </div>
+          </div>
+
+          {/* Payout Method Switch */}
+          <div className="grid grid-cols-2 gap-1 p-1 bg-[#F4F6F9] rounded-xl border border-[#E5E7EB]">
+            <button
+              type="button"
+              onClick={() => {
+                setPayoutMethod('upi');
+                setFormError(null);
+              }}
+              className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors ${
+                payoutMethod === 'upi'
+                  ? 'bg-white text-[#1A73E8] border border-[#E5E7EB]'
+                  : 'text-[#4B5563]'
+              }`}
+            >
+              UPI ID
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPayoutMethod('bank');
+                setFormError(null);
+              }}
+              className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors ${
+                payoutMethod === 'bank'
+                  ? 'bg-white text-[#1A73E8] border border-[#E5E7EB]'
+                  : 'text-[#4B5563]'
+              }`}
+            >
+              Bank Account / IFSC
+            </button>
+          </div>
+
+          <form onSubmit={(e) => void handleWithdraw(e)} className="space-y-3.5">
+            {payoutMethod === 'upi' ? (
+              <div>
+                <label htmlFor="host-upi" className="block text-xs font-semibold text-[#374151] mb-1.5">
+                  UPI ID
+                </label>
+                <input
+                  id="host-upi"
+                  type="text"
+                  value={upiId}
+                  onChange={(e) => setUpiId(e.target.value)}
+                  placeholder="e.g., name@upi or name@okaxis"
+                  className="w-full min-h-[44px] px-3 py-2.5 rounded-xl border border-[#E5E7EB] text-sm text-[#111827] focus:outline-none focus:border-[#1A73E8]"
+                  required
+                />
+              </div>
+            ) : (
+              <div>
+                <label htmlFor="host-bank" className="block text-xs font-semibold text-[#374151] mb-1.5">
+                  Bank Account Number &amp; IFSC Code
+                </label>
+                <textarea
+                  id="host-bank"
+                  rows={2}
+                  maxLength={160}
+                  value={bankDetails}
+                  onChange={(e) => setBankDetails(e.target.value)}
+                  placeholder="e.g., A/C 123456789012 · IFSC SBIN0001234 · Account Holder Name"
+                  className="w-full px-3 py-2.5 rounded-xl border border-[#E5E7EB] text-sm text-[#111827] focus:outline-none focus:border-[#1A73E8]"
+                  required
+                />
+              </div>
+            )}
 
             <div>
               <label htmlFor="host-amount" className="block text-xs font-semibold text-[#374151] mb-1.5">
@@ -228,14 +346,14 @@ export const HostDashboard: React.FC = () => {
                   step="1"
                   value={amountInput}
                   onChange={(e) => setAmountInput(e.target.value)}
-                  placeholder={`Available: ₹${currentUser.earningsInr.toFixed(0)}`}
+                  placeholder={`Available: ₹${availableToRequest.toFixed(0)}`}
                   className="w-full py-2.5 text-sm font-mono-tabular text-[#111827] focus:outline-none"
                   required
                 />
-                {currentUser.earningsInr >= 10 && (
+                {availableToRequest >= 10 && (
                   <button
                     type="button"
-                    onClick={() => setAmountInput(String(Math.floor(currentUser.earningsInr)))}
+                    onClick={() => setAmountInput(String(Math.floor(availableToRequest)))}
                     className="text-xs font-semibold text-[#1A73E8] pl-2 whitespace-nowrap"
                   >
                     Max
@@ -252,10 +370,10 @@ export const HostDashboard: React.FC = () => {
 
             <button
               type="submit"
-              disabled={submitting || currentUser.earningsInr < 10}
+              disabled={submitting || availableToRequest < 10}
               className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#1A73E8] text-white text-sm font-semibold hover:bg-[#1557B0] transition-colors disabled:opacity-50"
             >
-              {submitting ? 'Submitting Request...' : 'Request UPI Withdrawal'}
+              {submitting ? 'Submitting Request...' : 'Request Payout'}
             </button>
           </form>
 
@@ -264,27 +382,39 @@ export const HostDashboard: React.FC = () => {
             <div className="pt-3 border-t border-[#E5E7EB]">
               <h4 className="text-xs font-bold text-[#374151] mb-2">Recent Withdrawal Requests</h4>
               <div className="divide-y divide-[#F3F4F6]">
-                {myPayouts.map((p) => (
-                  <div key={p.id} className="py-2.5 flex items-center justify-between text-xs">
-                    <div>
-                      <p className="font-semibold text-[#111827] font-mono-tabular">
-                        {formatInr(p.amountInr)}
+                {myPayouts.map((p) => {
+                  const isPaid = p.status === 'paid' || p.status === 'approved';
+                  return (
+                    <div key={p.id} className="py-2.5 space-y-1 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-bold text-[#111827] font-mono-tabular">
+                            {formatInr(p.amountInr)}
+                            <span className="ml-1.5 text-[10px] font-semibold uppercase text-[#6B7280]">
+                              {p.payoutMethod === 'bank' ? 'Bank' : 'UPI'}
+                            </span>
+                          </p>
+                          <p className="text-[#4B5563] break-all">{p.upiId}</p>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                            isPaid
+                              ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]'
+                              : p.status === 'rejected'
+                                ? 'bg-[#FEF2F2] border-[#FECACA] text-[#DC2626]'
+                                : 'bg-[#FEF7E0] border-[#FDE68A] text-[#B45309]'
+                          }`}
+                        >
+                          {isPaid ? 'Paid' : p.status === 'rejected' ? 'Rejected' : 'Pending'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#6B7280] font-mono-tabular">
+                        Requested: {formatPaymentTimestamp(p.createdAt)}
+                        {isPaid && p.paidAt ? ` · Paid: ${formatPaymentTimestamp(p.paidAt)}` : ''}
                       </p>
-                      <p className="text-[#6B7280]">{p.upiId}</p>
                     </div>
-                    <span
-                      className={`font-semibold capitalize ${
-                        p.status === 'approved'
-                          ? 'text-[#15803D]'
-                          : p.status === 'rejected'
-                          ? 'text-[#DC2626]'
-                          : 'text-[#B45309]'
-                      }`}
-                    >
-                      {p.status}
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

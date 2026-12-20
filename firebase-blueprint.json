@@ -97,10 +97,17 @@
         },
         "countryCode": {
           "type": "string",
-          "enum": ["IN", "SA", "AE", "QA"]
+          "enum": ["IN", "SA", "AE", "QA", "CA"]
+        },
+        "country": {
+          "type": "string",
+          "enum": ["IN", "SA", "AE", "QA", "CA"]
         },
         "diamondBalance": {
           "type": "number"
+        },
+        "freeMinutesUsed": {
+          "type": "boolean"
         },
         "earningsInr": {
           "type": "number"
@@ -242,7 +249,7 @@
         },
         "countryCode": {
           "type": "string",
-          "enum": ["IN", "SA", "AE", "QA"]
+          "enum": ["IN", "SA", "AE", "QA", "CA"]
         },
         "durationSeconds": {
           "type": "number"
@@ -357,6 +364,12 @@
         "qatarPriceQar": {
           "type": "number"
         },
+        "canadaPriceCad": {
+          "type": "number"
+        },
+        "canadaPackSize": {
+          "type": "number"
+        },
         "hostRateInrPerMin": {
           "type": "number"
         },
@@ -396,11 +409,11 @@
         },
         "countryCode": {
           "type": "string",
-          "enum": ["IN", "SA", "AE", "QA"]
+          "enum": ["IN", "SA", "AE", "QA", "CA"]
         },
         "currency": {
           "type": "string",
-          "enum": ["INR", "SAR", "AED", "QAR"]
+          "enum": ["INR", "SAR", "AED", "QAR", "CAD"]
         },
         "amountLocal": {
           "type": "number"
@@ -483,11 +496,11 @@
         },
         "countryCode": {
           "type": "string",
-          "enum": ["IN", "SA", "AE", "QA"]
+          "enum": ["IN", "SA", "AE", "QA", "CA"]
         },
         "currency": {
           "type": "string",
-          "enum": ["INR", "SAR", "AED", "QAR"]
+          "enum": ["INR", "SAR", "AED", "QAR", "CAD"]
         },
         "amountLocal": {
           "type": "number"
@@ -547,6 +560,96 @@
         }
       },
       "required": ["utr", "createdAt"]
+    },
+    "CountryPricing": {
+      "title": "CountryPricing",
+      "description": "Per-country Diamond/Minute pack size and local price managed by Super-Admin.",
+      "type": "object",
+      "properties": {
+        "countryCode": {
+          "type": "string",
+          "enum": ["IN", "SA", "AE", "QA", "CA"]
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["INR", "SAR", "AED", "QAR", "CAD"]
+        },
+        "packSize": {
+          "type": "number"
+        },
+        "price": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["countryCode", "currency", "packSize", "price", "updatedAt"]
+    },
+    "HostPayout": {
+      "title": "HostPayout",
+      "description": "Host earning withdrawal request (UPI or Bank/IFSC) managed and marked Paid by Super-Admin.",
+      "type": "object",
+      "properties": {
+        "hostUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "hostSpecialId": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "mobile": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "payoutMethod": {
+          "type": "string",
+          "enum": ["upi", "bank"]
+        },
+        "upiId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "amountInr": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "paid", "rejected"]
+        },
+        "paidAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "hostUid",
+        "hostName",
+        "hostSpecialId",
+        "mobile",
+        "upiId",
+        "amountInr",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -568,7 +671,11 @@
     },
     "/payoutRequests/{payoutId}": {
       "schema": { "$ref": "#/entities/PayoutRequest" },
-      "description": "Host UPI withdrawal requests awaiting Super-Admin approval."
+      "description": "Legacy host UPI withdrawal requests."
+    },
+    "/host_payouts/{payoutId}": {
+      "schema": { "$ref": "#/entities/HostPayout" },
+      "description": "Host UPI/Bank earning withdrawal requests awaiting Super-Admin payout confirmation."
     },
     "/payment_requests/{utrId}": {
       "schema": { "$ref": "#/entities/PaymentRequest" },
@@ -581,6 +688,10 @@
     "/appConfig/{configId}": {
       "schema": { "$ref": "#/entities/PricingConfig" },
       "description": "Dynamic multi-country Diamond pricing and pack configuration."
+    },
+    "/country_pricing/{countryCode}": {
+      "schema": { "$ref": "#/entities/CountryPricing" },
+      "description": "Per-country editable pack size and currency pricing settings."
     },
     "/ledgerTransactions/{txId}": {
       "schema": { "$ref": "#/entities/LedgerTransaction" },

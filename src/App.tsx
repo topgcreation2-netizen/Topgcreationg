@@ -24,8 +24,7 @@ import { SuperAdminPanel } from './components/SuperAdminPanel';
 import { DiamondIcon, TopGLogo } from './components/TopGLogo';
 import { VirtualizedHostList } from './components/VirtualizedHostList';
 import { isSuperAdminAccount, TopGProvider, useTopG } from './store/topgStore';
-import type { CallType, CountryCode, HostDirectoryItem } from './types';
-import { COUNTRY_LIST } from './utils/pricing';
+import type { CallType, HostDirectoryItem } from './types';
 
 type NavTab = 'explore' | 'friends' | 'host' | 'admin' | 'profile';
 
@@ -36,7 +35,6 @@ const TopGWorkspace: React.FC = () => {
     paymentRequests,
     toastMessage,
     clearToast,
-    updateCountry,
     startCall,
     showToast,
   } = useTopG();
@@ -77,9 +75,11 @@ const TopGWorkspace: React.FC = () => {
   const handleCallHost = (host: HostDirectoryItem, callType: CallType) => {
     const res = startCall(host, callType);
     if (!res.ok) {
-      if (res.reason === 'insufficient_diamonds') {
+      if (res.reason === 'insufficient_diamonds' && !isHost) {
         setRechargeReason(
-          `You need at least 1 Diamond to start a ${callType} call with ${host.name}. Recharge now to continue.`
+          currentUser.freeMinutesUsed
+            ? 'Your 4-minute free trial has ended. Recharge Diamonds via the Diamond Store to continue calling.'
+            : `You need at least 1 Diamond to start a ${callType} call with ${host.name}. Recharge now to continue.`
         );
         setRechargeOpen(true);
       } else if (res.reason === 'banned') {
@@ -158,42 +158,28 @@ const TopGWorkspace: React.FC = () => {
             })}
           </nav>
 
-          {/* Zone 3: Country Selector + Diamond Balance Pill */}
-          <div className="flex items-center gap-2 shrink-0">
-            <label htmlFor="header-country" className="sr-only">
-              Country Pricing
-            </label>
-            <select
-              id="header-country"
-              value={currentUser.countryCode}
-              onChange={(e) => void updateCountry(e.target.value as CountryCode)}
-              className="min-h-[38px] px-2 py-1 rounded-xl bg-[#F4F6F9] border border-[#E5E7EB] text-xs font-semibold text-[#111827] focus:outline-none focus:border-[#1A73E8]"
-            >
-              {COUNTRY_LIST.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.flag} {c.code}
-                </option>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              onClick={() => {
-                setRechargeReason(undefined);
-                setRechargeOpen(true);
-              }}
-              className="min-h-[38px] pl-2.5 pr-1.5 py-1 rounded-full bg-[#F0F9FF] border border-[#BAE6FD] hover:border-[#00A8E8] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-              aria-label="Diamond balance and recharge"
-            >
-              <DiamondIcon size={16} />
-              <span className="text-sm font-bold text-[#111827] font-mono-tabular">
-                {currentUser.diamondBalance}
-              </span>
-              <span className="w-6 h-6 rounded-full bg-[#1A73E8] text-white flex items-center justify-center">
-                <Plus className="w-3.5 h-3.5" />
-              </span>
-            </button>
-          </div>
+          {/* Zone 3: Diamond Balance Pill (Hidden completely for Female Hosts — 100% Free Access) */}
+          {!isHost && (
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setRechargeReason(undefined);
+                  setRechargeOpen(true);
+                }}
+                className="min-h-[38px] pl-2.5 pr-1.5 py-1 rounded-full bg-[#F0F9FF] border border-[#BAE6FD] hover:border-[#00A8E8] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                aria-label="Diamond balance and recharge"
+              >
+                <DiamondIcon size={16} />
+                <span className="text-sm font-bold text-[#111827] font-mono-tabular">
+                  {currentUser.diamondBalance}
+                </span>
+                <span className="w-6 h-6 rounded-full bg-[#1A73E8] text-white flex items-center justify-center">
+                  <Plus className="w-3.5 h-3.5" />
+                </span>
+              </button>
+            </div>
+          )}
         </div>
       </header>
 
@@ -252,15 +238,20 @@ const TopGWorkspace: React.FC = () => {
 
       {/* Modals & Active Call Overlay */}
       <ProfileSetupModal />
-      <RechargeModal
-        open={rechargeOpen}
-        onClose={() => setRechargeOpen(false)}
-        onOpenWalletHistory={() => setActiveTab('profile')}
-        reason={rechargeReason}
-      />
+      {!isHost && (
+        <RechargeModal
+          open={rechargeOpen}
+          onClose={() => setRechargeOpen(false)}
+          onOpenWalletHistory={() => setActiveTab('profile')}
+          reason={rechargeReason}
+        />
+      )}
       <LiveCallModal
         onInsufficientDiamonds={() => {
-          setRechargeReason('Your Diamond balance reached 0 and the call ended automatically. Recharge to call again.');
+          if (isHost) return;
+          setRechargeReason(
+            'Your free minutes and Diamond balance reached 0. Recharge Diamonds to continue talking.'
+          );
           setRechargeOpen(true);
         }}
       />

@@ -5,7 +5,7 @@ export interface CountryMetadata {
   name: string;
   dialCode: string;
   flag: string;
-  currency: 'INR' | 'SAR' | 'AED' | 'QAR';
+  currency: 'INR' | 'SAR' | 'AED' | 'QAR' | 'CAD';
   symbol: string;
   inrExchangeRate: number; // Approximate live INR conversion for unified Admin ledger
 }
@@ -47,6 +47,15 @@ export const COUNTRIES: Record<CountryCode, CountryMetadata> = {
     symbol: 'QAR ',
     inrExchangeRate: 23.1,
   },
+  CA: {
+    code: 'CA',
+    name: 'Canada',
+    dialCode: '+1',
+    flag: '🇨🇦',
+    currency: 'CAD',
+    symbol: '$',
+    inrExchangeRate: 61.5,
+  },
 };
 
 export const COUNTRY_LIST: CountryMetadata[] = [
@@ -54,6 +63,7 @@ export const COUNTRY_LIST: CountryMetadata[] = [
   COUNTRIES.SA,
   COUNTRIES.AE,
   COUNTRIES.QA,
+  COUNTRIES.CA,
 ];
 
 export const DEFAULT_PRICING: PricingConfig = {
@@ -62,6 +72,8 @@ export const DEFAULT_PRICING: PricingConfig = {
   saudiPriceSar: 3,
   uaePriceAed: 3,
   qatarPriceQar: 3,
+  canadaPriceCad: 1.49,
+  canadaPackSize: 10,
   hostRateInrPerMin: 3,
   updatedAt: new Date().toISOString(),
 };
@@ -76,11 +88,23 @@ export function getCountryPackPrice(countryCode: CountryCode, pricing: PricingCo
       return pricing.uaePriceAed;
     case 'QA':
       return pricing.qatarPriceQar;
+    case 'CA':
+      return pricing.canadaPriceCad ?? 1.49;
   }
+}
+
+export function getCountryPackSize(countryCode: CountryCode, pricing: PricingConfig): number {
+  if (countryCode === 'CA') {
+    return Math.max(1, pricing.canadaPackSize ?? pricing.diamondPackSize ?? 10);
+  }
+  return Math.max(1, pricing.diamondPackSize);
 }
 
 export function formatLocalPrice(countryCode: CountryCode, amount: number): string {
   const meta = COUNTRIES[countryCode];
+  if (countryCode === 'CA') {
+    return `$${amount.toFixed(2)} CAD`;
+  }
   const rounded = Number.isInteger(amount) ? amount.toString() : amount.toFixed(2);
   return countryCode === 'IN' ? `₹${rounded}` : `${rounded} ${meta.currency}`;
 }
@@ -99,7 +123,7 @@ export function formatInr(amount: number): string {
 export function calculateMinuteEconomics(countryCode: CountryCode, pricing: PricingConfig) {
   const meta = COUNTRIES[countryCode];
   const packPriceLocal = getCountryPackPrice(countryCode, pricing);
-  const packSize = Math.max(1, pricing.diamondPackSize);
+  const packSize = getCountryPackSize(countryCode, pricing);
   const perDiamondLocal = packPriceLocal / packSize;
   const perDiamondInr = Number((perDiamondLocal * meta.inrExchangeRate).toFixed(2));
   const hostEarnedInr = Number(pricing.hostRateInrPerMin.toFixed(2));

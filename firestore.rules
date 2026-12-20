@@ -46,7 +46,7 @@ service cloud.firestore {
     }
 
     function isValidCountry(code) {
-      return code is string && code in ['IN', 'SA', 'AE', 'QA'];
+      return code is string && code in ['IN', 'SA', 'AE', 'QA', 'CA'];
     }
 
     // =========================================================
@@ -85,14 +85,16 @@ service cloud.firestore {
         'uid', 'mobile', 'countryCode', 'diamondBalance', 'earningsInr', 'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'uid', 'mobile', 'countryCode', 'diamondBalance', 'earningsInr',
+        'uid', 'mobile', 'countryCode', 'country', 'diamondBalance', 'freeMinutesUsed', 'earningsInr',
         'upiId', 'guestId', 'specialId', 'createdAt', 'updatedAt'
       ]) &&
       isValidId(data.uid) &&
       data.uid == docId &&
       data.mobile is string && data.mobile.size() <= 20 && data.mobile.matches('^[0-9+\\-]{0,20}$') &&
       isValidCountry(data.countryCode) &&
+      (!('country' in data) || isValidCountry(data.country)) &&
       data.diamondBalance is number && data.diamondBalance >= 0 && data.diamondBalance <= 10000000 &&
+      (!('freeMinutesUsed' in data) || data.freeMinutesUsed is bool) &&
       data.earningsInr is number && data.earningsInr >= 0 && data.earningsInr <= 100000000 &&
       (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 80)) &&
       (!('guestId' in data) || (data.guestId is string && data.guestId.size() <= 32)) &&
@@ -171,6 +173,28 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
+    function isValidHostPayout(data) {
+      return data.keys().hasAll([
+        'hostUid', 'hostName', 'hostSpecialId', 'mobile', 'upiId',
+        'amountInr', 'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'hostUid', 'hostName', 'hostSpecialId', 'mobile', 'payoutMethod',
+        'upiId', 'amountInr', 'status', 'paidAt', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.hostUid) &&
+      data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 60 &&
+      data.hostSpecialId is string && data.hostSpecialId.size() <= 24 &&
+      data.mobile is string && data.mobile.size() <= 32 &&
+      (!('payoutMethod' in data) || (data.payoutMethod is string && data.payoutMethod in ['upi', 'bank'])) &&
+      data.upiId is string && data.upiId.size() >= 3 && data.upiId.size() <= 160 &&
+      data.amountInr is number && data.amountInr >= 10 && data.amountInr <= 500000 &&
+      data.status is string && data.status in ['pending', 'paid', 'rejected'] &&
+      (!('paidAt' in data) || data.paidAt is timestamp) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
     function isValidPaymentRequest(data, docId) {
       return data.keys().hasAll([
         'utr', 'userUid', 'userName', 'userMobile', 'countryCode', 'currency',
@@ -187,7 +211,7 @@ service cloud.firestore {
       data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 60 &&
       data.userMobile is string && data.userMobile.size() <= 32 &&
       isValidCountry(data.countryCode) &&
-      data.currency is string && data.currency in ['INR', 'SAR', 'AED', 'QAR'] &&
+      data.currency is string && data.currency in ['INR', 'SAR', 'AED', 'QAR', 'CAD'] &&
       data.amountLocal is number && data.amountLocal >= 1 && data.amountLocal <= 1000000 &&
       data.amountInr is number && data.amountInr >= 1 && data.amountInr <= 10000000 &&
       data.diamonds is number && data.diamonds >= 1 && data.diamonds <= 1000000 &&
@@ -212,14 +236,32 @@ service cloud.firestore {
       ]) &&
       data.keys().hasOnly([
         'diamondPackSize', 'indiaPriceInr', 'saudiPriceSar',
-        'uaePriceAed', 'qatarPriceQar', 'hostRateInrPerMin', 'updatedAt'
+        'uaePriceAed', 'qatarPriceQar', 'canadaPriceCad', 'canadaPackSize',
+        'hostRateInrPerMin', 'updatedAt'
       ]) &&
       data.diamondPackSize is number && data.diamondPackSize >= 1 && data.diamondPackSize <= 10000 &&
       data.indiaPriceInr is number && data.indiaPriceInr >= 1 && data.indiaPriceInr <= 100000 &&
       data.saudiPriceSar is number && data.saudiPriceSar >= 1 && data.saudiPriceSar <= 10000 &&
       data.uaePriceAed is number && data.uaePriceAed >= 1 && data.uaePriceAed <= 10000 &&
       data.qatarPriceQar is number && data.qatarPriceQar >= 1 && data.qatarPriceQar <= 10000 &&
+      (!('canadaPriceCad' in data) || (data.canadaPriceCad is number && data.canadaPriceCad >= 0.01 && data.canadaPriceCad <= 10000)) &&
+      (!('canadaPackSize' in data) || (data.canadaPackSize is number && data.canadaPackSize >= 1 && data.canadaPackSize <= 10000)) &&
       data.hostRateInrPerMin is number && data.hostRateInrPerMin >= 0.5 && data.hostRateInrPerMin <= 1000 &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidCountryPricing(data, docId) {
+      return data.keys().hasAll([
+        'countryCode', 'currency', 'packSize', 'price', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'countryCode', 'currency', 'packSize', 'price', 'updatedAt'
+      ]) &&
+      isValidCountry(data.countryCode) &&
+      data.countryCode == docId &&
+      data.currency is string && data.currency in ['INR', 'SAR', 'AED', 'QAR', 'CAD'] &&
+      data.packSize is number && data.packSize >= 1 && data.packSize <= 10000 &&
+      data.price is number && data.price >= 0.01 && data.price <= 100000 &&
       data.updatedAt is timestamp;
     }
 
@@ -236,7 +278,7 @@ service cloud.firestore {
       data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 60 &&
       data.type is string && data.type in ['recharge', 'call_billing', 'payout'] &&
       isValidCountry(data.countryCode) &&
-      data.currency is string && data.currency in ['INR', 'SAR', 'AED', 'QAR'] &&
+      data.currency is string && data.currency in ['INR', 'SAR', 'AED', 'QAR', 'CAD'] &&
       data.amountLocal is number && data.amountLocal >= 0 && data.amountLocal <= 1000000 &&
       data.amountInr is number && data.amountInr >= 0 && data.amountInr <= 10000000 &&
       data.diamonds is number && data.diamonds >= 0 && data.diamonds <= 1000000 &&
@@ -313,8 +355,10 @@ service cloud.firestore {
           isAdmin() ||
           (
             isOwner(userId) &&
+            incoming().countryCode == existing().countryCode &&
+            (!('country' in existing()) || incoming().country == existing().country) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'mobile', 'countryCode', 'diamondBalance', 'upiId', 'specialId', 'updatedAt'
+              'mobile', 'diamondBalance', 'freeMinutesUsed', 'upiId', 'specialId', 'updatedAt'
             ])
           )
         );
@@ -438,6 +482,41 @@ service cloud.firestore {
     }
 
     // =========================================================
+    // 5b. /host_payouts/{payoutId} (Host UPI / Bank Earning Requests)
+    // =========================================================
+    match /host_payouts/{payoutId} {
+      allow get: if isVerifiedUser() && isValidId(payoutId) && (
+        isAdmin() || existing().hostUid == request.auth.uid
+      );
+
+      allow list: if isVerifiedUser() && (
+        isAdmin() || existing().hostUid == request.auth.uid
+      );
+
+      allow create: if isVerifiedUser() &&
+        isValidId(payoutId) &&
+        isValidHostPayout(incoming()) &&
+        incoming().hostUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        !('paidAt' in incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(payoutId) &&
+        isValidHostPayout(incoming()) &&
+        incoming().hostUid == existing().hostUid &&
+        incoming().createdAt == existing().createdAt &&
+        existing().status == 'pending' &&
+        incoming().status in ['paid', 'rejected'] &&
+        incoming().updatedAt == request.time &&
+        (!('paidAt' in incoming()) || incoming().paidAt == request.time) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paidAt', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(payoutId);
+    }
+
+    // =========================================================
     // 6. /payment_requests/{utrId} (UPI UTR Diamond Verification)
     // =========================================================
     match /payment_requests/{utrId} {
@@ -498,6 +577,21 @@ service cloud.firestore {
       allow create, update: if isAdmin() &&
         configId == 'pricing' &&
         isValidPricingConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // =========================================================
+    // 8b. /country_pricing/{countryCode} (Per-Country Pricing Settings)
+    // =========================================================
+    match /country_pricing/{countryCode} {
+      allow get: if isVerifiedUser() && isValidCountry(countryCode);
+      allow list: if isVerifiedUser();
+
+      allow create, update: if isAdmin() &&
+        isValidCountry(countryCode) &&
+        isValidCountryPricing(incoming(), countryCode) &&
         incoming().updatedAt == request.time;
 
       allow delete: if false;

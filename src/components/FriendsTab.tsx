@@ -19,6 +19,7 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({ onCallHost }) => {
   } = useTopG();
 
   if (!currentUser) return null;
+  const isHost = currentUser.gender === 'Female';
 
   const sentPending = friendRequests.filter(
     (r) => r.fromUid === currentUser.uid && r.status === 'pending'
@@ -109,7 +110,7 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({ onCallHost }) => {
             <h2 className="text-base font-bold text-[#111827]">My Friends</h2>
           </div>
           <span className="text-xs font-medium text-[#4B5563] tabular-nums">
-            {acceptedFriends.length} connected · 1 Diamond/min
+            {acceptedFriends.length} connected · {isHost ? 'Free Calls' : '1 Diamond/min'}
           </span>
         </div>
 
@@ -160,9 +161,11 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({ onCallHost }) => {
                   >
                     <Phone className="w-4 h-4 text-[#1A73E8]" />
                     <span>Voice Call</span>
-                    <span className="text-[11px] text-[#4B5563] inline-flex items-center gap-0.5 tabular-nums">
-                      1 <DiamondIcon size={11} />
-                    </span>
+                    {!isHost && (
+                      <span className="text-[11px] text-[#4B5563] inline-flex items-center gap-0.5 tabular-nums">
+                        1 <DiamondIcon size={11} />
+                      </span>
+                    )}
                   </button>
                   <button
                     type="button"

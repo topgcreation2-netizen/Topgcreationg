@@ -3,7 +3,7 @@ import { Lock, Phone, UserPlus } from 'lucide-react';
 import { useTopG } from '../store/topgStore';
 import type { CountryCode } from '../types';
 import { COUNTRIES, COUNTRY_LIST } from '../utils/pricing';
-import { TopGLogo } from './TopGLogo';
+import { TOPG_LOGO_SRC, TopGLogo } from './TopGLogo';
 
 export const AuthScreen: React.FC = () => {
   const {
@@ -35,7 +35,7 @@ export const AuthScreen: React.FC = () => {
   const handleGoogleSignIn = async () => {
     setError(null);
     setGoogleLoading(true);
-    const res = await loginWithGoogle();
+    const res = await loginWithGoogle(countryCode);
     setGoogleLoading(false);
     if (!res.ok && res.error) {
       setError(res.error);
@@ -73,12 +73,22 @@ export const AuthScreen: React.FC = () => {
       {/* Direct functional Login / Register / Guest screen (zero marketing fluff) */}
       <main className="flex-1 flex items-center justify-center p-4">
         <div className="w-full max-w-sm bg-white border border-[#E5E7EB] rounded-2xl p-6">
-          <div className="mb-5">
-            <h1 className="text-lg font-bold text-[#111827]">
+          <div className="mb-4 text-center">
+            <div className="relative w-32 aspect-[3/4] mx-auto overflow-hidden bg-white">
+              <img
+                src={TOPG_LOGO_SRC}
+                alt="TopG — Voice & Audio Platform"
+                className="w-full h-full object-contain scale-[1.85] origin-center pointer-events-none select-none mix-blend-multiply"
+              />
+            </div>
+            <h1 className="mt-1 text-lg font-bold text-[#111827]">
               {mode === 'login' ? 'Sign in to TopG' : 'Create TopG account'}
             </h1>
             <p className="mt-0.5 text-xs text-[#6B7280]">
               Enter your mobile number or continue as Guest.
+            </p>
+            <p className="mt-2 px-2.5 py-1.5 rounded-lg bg-[#F0FDF4] border border-[#BBF7D0] text-[11px] font-semibold text-[#15803D]">
+              New users get 4 Free Diamonds (4 mins trial) · Country locks after login
             </p>
           </div>
 

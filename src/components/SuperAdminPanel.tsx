@@ -29,8 +29,10 @@ export const SuperAdminPanel: React.FC = () => {
     pricing,
     payouts,
     paymentRequests,
+    callHistory,
     ledger,
     adminUpdatePricing,
+    adminSaveCountryPricing,
     adminUpdateHostStatus,
     adminResolvePayout,
     adminResolvePaymentRequest,
@@ -41,6 +43,11 @@ export const SuperAdminPanel: React.FC = () => {
   const [copiedUtr, setCopiedUtr] = useState<string | null>(null);
   const [resolvingUtr, setResolvingUtr] = useState<string | null>(null);
 
+  // Host Payouts queue state
+  const [payoutFilter, setPayoutFilter] = useState<'pending' | 'all'>('pending');
+  const [copiedPayoutId, setCopiedPayoutId] = useState<string | null>(null);
+  const [resolvingPayoutId, setResolvingPayoutId] = useState<string | null>(null);
+
   // Host Search Engine state
   const [hostSearch, setHostSearch] = useState('');
 
@@ -50,6 +57,9 @@ export const SuperAdminPanel: React.FC = () => {
   const [saudiPrice, setSaudiPrice] = useState(pricing.saudiPriceSar);
   const [uaePrice, setUaePrice] = useState(pricing.uaePriceAed);
   const [qatarPrice, setQatarPrice] = useState(pricing.qatarPriceQar);
+  const [canadaPackSize, setCanadaPackSize] = useState(pricing.canadaPackSize ?? 10);
+  const [canadaPrice, setCanadaPrice] = useState(pricing.canadaPriceCad ?? 1.49);
+  const [savingCanada, setSavingCanada] = useState(false);
   const [hostRate, setHostRate] = useState(pricing.hostRateInrPerMin);
   const [savingPricing, setSavingPricing] = useState(false);
 
@@ -59,6 +69,8 @@ export const SuperAdminPanel: React.FC = () => {
     setSaudiPrice(pricing.saudiPriceSar);
     setUaePrice(pricing.uaePriceAed);
     setQatarPrice(pricing.qatarPriceQar);
+    setCanadaPackSize(pricing.canadaPackSize ?? 10);
+    setCanadaPrice(pricing.canadaPriceCad ?? 1.49);
     setHostRate(pricing.hostRateInrPerMin);
   }, [pricing]);
 
@@ -77,6 +89,47 @@ export const SuperAdminPanel: React.FC = () => {
       .slice(0, 30);
   }, [hosts, hostSearch]);
 
+  const hostStatsMap = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        totalMinutes: number;
+        totalSeconds: number;
+        totalEarnedInr: number;
+        alreadyPaidInr: number;
+        pendingDueInr: number;
+      }
+    >();
+
+    for (const h of hosts) {
+      const hostCalls = callHistory.filter(
+        (c) => c.hostUid === h.uid || (h.specialId && c.hostSpecialId === h.specialId)
+      );
+      const totalSeconds = hostCalls.reduce((sum, c) => sum + (Number(c.durationSeconds) || 0), 0);
+      const totalMinutes = Number((totalSeconds / 60).toFixed(1));
+      const earnedFromCalls = hostCalls.reduce((sum, c) => sum + (Number(c.hostEarnedInr) || 0), 0);
+      const alreadyPaidInr = payouts
+        .filter(
+          (p) =>
+            (p.status === 'paid' || p.status === 'approved') &&
+            (p.hostUid === h.uid || (h.specialId && p.hostSpecialId === h.specialId))
+        )
+        .reduce((sum, p) => sum + (Number(p.amountInr) || 0), 0);
+      const pendingDueInr = Math.max(0, Number(h.earningsInr || 0));
+      const totalEarnedInr = Number(
+        Math.max(alreadyPaidInr + pendingDueInr, earnedFromCalls).toFixed(2)
+      );
+      map.set(h.uid, {
+        totalMinutes,
+        totalSeconds,
+        totalEarnedInr,
+        alreadyPaidInr: Number(alreadyPaidInr.toFixed(2)),
+        pendingDueInr: Number(pendingDueInr.toFixed(2)),
+      });
+    }
+    return map;
+  }, [hosts, callHistory, payouts]);
+
   const financialSummary = useMemo(() => {
     const totalRechargesInr = ledger
       .filter((t) => t.type === 'recharge')
@@ -85,7 +138,7 @@ export const SuperAdminPanel: React.FC = () => {
       .filter((p) => p.status === 'pending')
       .reduce((acc, p) => acc + p.amountInr, 0);
     const approvedPayoutsInr = payouts
-      .filter((p) => p.status === 'approved')
+      .filter((p) => p.status === 'paid' || p.status === 'approved')
       .reduce((acc, p) => acc + p.amountInr, 0);
     const netAdminCommissionInr = ledger.reduce((acc, t) => acc + t.adminProfitInr, 0);
     return {
@@ -114,6 +167,8 @@ export const SuperAdminPanel: React.FC = () => {
     saudiPriceSar: Math.max(1, Number(saudiPrice) || 3),
     uaePriceAed: Math.max(1, Number(uaePrice) || 3),
     qatarPriceQar: Math.max(1, Number(qatarPrice) || 3),
+    canadaPackSize: Math.max(1, Math.round(Number(canadaPackSize) || 10)),
+    canadaPriceCad: Number(Math.max(0.01, Number(canadaPrice) || 1.49).toFixed(2)),
     hostRateInrPerMin: Math.max(0.5, Number(hostRate) || 3),
     updatedAt: pricing.updatedAt,
   };
@@ -122,6 +177,7 @@ export const SuperAdminPanel: React.FC = () => {
   const saudiEcon = calculateMinuteEconomics('SA', draftPricing);
   const uaeEcon = calculateMinuteEconomics('AE', draftPricing);
   const qatarEcon = calculateMinuteEconomics('QA', draftPricing);
+  const canadaEcon = calculateMinuteEconomics('CA', draftPricing);
 
   const handleSavePricing = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -133,6 +189,8 @@ export const SuperAdminPanel: React.FC = () => {
         saudiPriceSar: draftPricing.saudiPriceSar,
         uaePriceAed: draftPricing.uaePriceAed,
         qatarPriceQar: draftPricing.qatarPriceQar,
+        canadaPackSize: draftPricing.canadaPackSize,
+        canadaPriceCad: draftPricing.canadaPriceCad,
         hostRateInrPerMin: draftPricing.hostRateInrPerMin,
       });
     } finally {
@@ -140,7 +198,20 @@ export const SuperAdminPanel: React.FC = () => {
     }
   };
 
+  const handleSaveCanada = async () => {
+    setSavingCanada(true);
+    try {
+      await adminSaveCountryPricing('CA', {
+        packSize: draftPricing.canadaPackSize,
+        price: draftPricing.canadaPriceCad,
+      });
+    } finally {
+      setSavingCanada(false);
+    }
+  };
+
   const pendingPayouts = payouts.filter((p) => p.status === 'pending');
+  const displayedPayouts = payoutFilter === 'pending' ? pendingPayouts : payouts;
   const pendingPayments = paymentRequests.filter((r) => r.status === 'pending');
   const displayedPayments =
     paymentFilter === 'pending' ? pendingPayments : paymentRequests;
@@ -154,6 +225,27 @@ export const SuperAdminPanel: React.FC = () => {
       }, 1800);
     } catch {
       // Ignore clipboard restriction
+    }
+  };
+
+  const handleCopyPayoutDetails = (payoutId: string, details: string) => {
+    try {
+      void navigator.clipboard.writeText(details);
+      setCopiedPayoutId(payoutId);
+      window.setTimeout(() => {
+        setCopiedPayoutId((curr) => (curr === payoutId ? null : curr));
+      }, 1800);
+    } catch {
+      // Ignore clipboard restriction
+    }
+  };
+
+  const handleResolvePayout = async (payoutId: string, decision: 'paid' | 'rejected') => {
+    setResolvingPayoutId(payoutId);
+    try {
+      await adminResolvePayout(payoutId, decision);
+    } finally {
+      setResolvingPayoutId(null);
     }
   };
 
@@ -440,7 +532,15 @@ export const SuperAdminPanel: React.FC = () => {
           <>
             {/* Mobile Stacked Cards (< md): Zero horizontal clipping */}
             <div className="md:hidden space-y-3">
-              {searchResults.map((host) => (
+              {searchResults.map((host) => {
+                const stats = hostStatsMap.get(host.uid) ?? {
+                  totalMinutes: 0,
+                  totalSeconds: 0,
+                  totalEarnedInr: host.earningsInr,
+                  alreadyPaidInr: 0,
+                  pendingDueInr: host.earningsInr,
+                };
+                return (
                 <div
                   key={host.uid}
                   className={`rounded-xl border p-3.5 space-y-3 ${
@@ -449,7 +549,7 @@ export const SuperAdminPanel: React.FC = () => {
                       : 'border-[#E5E7EB] bg-[#F9FAFB]'
                   }`}
                 >
-                  {/* Row 1: Host & Special ID + Earnings */}
+                  {/* Row 1: Host & Special ID + Pending Due */}
                   <div className="flex items-start justify-between gap-2.5">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <HostAvatar
@@ -467,15 +567,15 @@ export const SuperAdminPanel: React.FC = () => {
                     </div>
                     <div className="text-right shrink-0">
                       <span className="block text-[10px] font-medium text-[#6B7280] uppercase">
-                        Earnings
+                        Pending Due
                       </span>
-                      <span className="text-sm font-bold font-mono-tabular text-[#111827]">
-                        {formatInr(host.earningsInr)}
+                      <span className="text-sm font-bold font-mono-tabular text-[#B45309]">
+                        {formatInr(stats.pendingDueInr)}
                       </span>
                     </div>
                   </div>
 
-                  {/* Row 2: Mobile Number & Status Grid */}
+                  {/* Row 2: Mobile Number & Status */}
                   <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#E5E7EB] text-xs">
                     <div className="min-w-0">
                       <span className="block text-[10px] font-medium text-[#6B7280]">
@@ -505,7 +605,29 @@ export const SuperAdminPanel: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Row 3: Action Controls */}
+                  {/* Row 3: Performance & Earnings Summary */}
+                  <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#E5E7EB] text-xs text-center">
+                    <div className="p-2 rounded-lg bg-white border border-[#E5E7EB]">
+                      <span className="block text-[10px] text-[#6B7280]">Talk Time</span>
+                      <span className="font-bold font-mono-tabular text-[#111827]">
+                        {stats.totalMinutes} min
+                      </span>
+                    </div>
+                    <div className="p-2 rounded-lg bg-white border border-[#E5E7EB]">
+                      <span className="block text-[10px] text-[#6B7280]">Total Earned</span>
+                      <span className="font-bold font-mono-tabular text-[#111827]">
+                        {formatInr(stats.totalEarnedInr)}
+                      </span>
+                    </div>
+                    <div className="p-2 rounded-lg bg-[#F0FDF4] border border-[#BBF7D0]">
+                      <span className="block text-[10px] text-[#166534]">Already Paid</span>
+                      <span className="font-bold font-mono-tabular text-[#15803D]">
+                        {formatInr(stats.alreadyPaidInr)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Row 4: Action Controls */}
                   <div className="grid grid-cols-2 gap-2 pt-1">
                     <button
                       type="button"
@@ -545,7 +667,8 @@ export const SuperAdminPanel: React.FC = () => {
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Desktop Table (md and up) */}
@@ -554,14 +677,23 @@ export const SuperAdminPanel: React.FC = () => {
                 <thead>
                   <tr className="border-b border-[#E5E7EB] text-[#6B7280]">
                     <th className="py-2.5 pr-3 font-semibold">Host &amp; Special ID</th>
-                    <th className="py-2.5 px-3 font-semibold">Mobile Number</th>
-                    <th className="py-2.5 px-3 font-semibold">Status</th>
-                    <th className="py-2.5 px-3 font-semibold">Earnings (₹)</th>
-                    <th className="py-2.5 pl-3 font-semibold text-right">KYC &amp; Ban Controls</th>
+                    <th className="py-2.5 px-3 font-semibold">Mobile</th>
+                    <th className="py-2.5 px-3 font-semibold">Talk Time</th>
+                    <th className="py-2.5 px-3 font-semibold">Total Earned</th>
+                    <th className="py-2.5 px-3 font-semibold">Paid / Pending</th>
+                    <th className="py-2.5 pl-3 font-semibold text-right">Controls</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#F3F4F6]">
-                  {searchResults.map((host) => (
+                  {searchResults.map((host) => {
+                    const stats = hostStatsMap.get(host.uid) ?? {
+                      totalMinutes: 0,
+                      totalSeconds: 0,
+                      totalEarnedInr: host.earningsInr,
+                      alreadyPaidInr: 0,
+                      pendingDueInr: host.earningsInr,
+                    };
+                    return (
                     <tr key={host.uid} className={host.isBanned ? 'bg-[#FEF2F2]/60' : ''}>
                       <td className="py-3 pr-3">
                         <div className="flex items-center gap-2.5">
@@ -581,22 +713,31 @@ export const SuperAdminPanel: React.FC = () => {
                       </td>
                       <td className="py-3 px-3 font-mono-tabular font-semibold text-[#111827]">
                         {host.mobile ? `+91 ${host.mobile}` : 'Not linked'}
-                      </td>
-                      <td className="py-3 px-3 text-[#374151] tabular-nums">
-                        {host.age} yrs ·{' '}
-                        <span
-                          className={
-                            host.isOnline ? 'text-[#15803D] font-semibold' : 'text-[#6B7280]'
-                          }
-                        >
-                          {host.isOnline ? 'Online' : 'Offline'}
-                        </span>
-                        <div className="text-[11px] text-[#6B7280] capitalize">
-                          KYC: {host.kycStatus} {host.isBanned ? '· BANNED' : ''}
+                        <div className="text-[11px] font-normal text-[#6B7280] capitalize">
+                          <span className={host.isOnline ? 'text-[#15803D] font-medium' : ''}>
+                            {host.isOnline ? 'Online' : 'Offline'}
+                          </span>
+                          {' · KYC '}
+                          {host.kycStatus}
+                          {host.isBanned ? ' · BANNED' : ''}
                         </div>
                       </td>
+                      <td className="py-3 px-3 font-mono-tabular font-semibold text-[#111827]">
+                        {stats.totalMinutes} min
+                      </td>
                       <td className="py-3 px-3 font-mono-tabular font-bold text-[#111827]">
-                        {formatInr(host.earningsInr)}
+                        {formatInr(stats.totalEarnedInr)}
+                        <div className="text-[10px] font-normal text-[#6B7280]">
+                          @ ₹{pricing.hostRateInrPerMin.toFixed(0)}/min
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 font-mono-tabular">
+                        <div className="text-[#15803D] font-semibold">
+                          Paid: {formatInr(stats.alreadyPaidInr)}
+                        </div>
+                        <div className="text-[#B45309] font-bold">
+                          Due: {formatInr(stats.pendingDueInr)}
+                        </div>
                       </td>
                       <td className="py-3 pl-3 text-right">
                         <div className="inline-flex items-center gap-1.5 justify-end">
@@ -639,7 +780,8 @@ export const SuperAdminPanel: React.FC = () => {
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -652,10 +794,10 @@ export const SuperAdminPanel: React.FC = () => {
         <div className="pb-4 border-b border-[#E5E7EB] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h3 className="text-base font-bold text-[#111827]">
-              Dynamic Pricing &amp; Diamond Controller
+              Country Pricing Settings
             </h3>
             <p className="text-xs text-[#4B5563]">
-              Adjust Diamond pack quantity (e.g. 10 → 12 or 15) and edit India, Saudi Arabia, UAE, and Qatar prices in real time.
+              Adjust Diamond pack quantity (e.g. 10 → 12 or 15) and edit India, Saudi Arabia, UAE, Qatar, and Canada prices in real time.
             </p>
           </div>
           <span className="text-xs font-semibold text-[#1A73E8] inline-flex items-center gap-1 font-mono-tabular">
@@ -738,8 +880,8 @@ export const SuperAdminPanel: React.FC = () => {
             </div>
           </div>
 
-          {/* 4-Country Editable Price Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          {/* 5-Country Editable Price Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             {[
               {
                 code: 'IN' as const,
@@ -801,6 +943,77 @@ export const SuperAdminPanel: React.FC = () => {
                 </div>
               );
             })}
+
+            {/* Canada (CA) Editable Minutes/Diamonds + Price (CAD) Card synced to country_pricing */}
+            <div className="p-4 rounded-xl bg-white border border-[#E5E7EB] space-y-2.5 sm:col-span-2 lg:col-span-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-[#111827]">
+                  {COUNTRIES.CA.flag} {COUNTRIES.CA.name} ({COUNTRIES.CA.dialCode})
+                </span>
+                <span className="text-[11px] font-mono-tabular text-[#6B7280]">
+                  {COUNTRIES.CA.currency} ({COUNTRIES.CA.symbol})
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label
+                    htmlFor="admin-canada-pack"
+                    className="block text-[11px] font-semibold text-[#4B5563] mb-1"
+                  >
+                    Minutes / Diamonds
+                  </label>
+                  <input
+                    id="admin-canada-pack"
+                    type="number"
+                    step={1}
+                    min={1}
+                    max={10000}
+                    value={canadaPackSize}
+                    onChange={(e) => setCanadaPackSize(Math.max(1, Number(e.target.value)))}
+                    className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[#E5E7EB] text-sm font-bold font-mono-tabular text-[#111827] focus:outline-none focus:border-[#1A73E8]"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="admin-canada-price"
+                    className="block text-[11px] font-semibold text-[#4B5563] mb-1"
+                  >
+                    Price (CAD $)
+                  </label>
+                  <input
+                    id="admin-canada-price"
+                    type="number"
+                    step="0.01"
+                    min={0.01}
+                    max={10000}
+                    value={canadaPrice}
+                    onChange={(e) => setCanadaPrice(Number(e.target.value))}
+                    className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[#E5E7EB] text-sm font-bold font-mono-tabular text-[#111827] focus:outline-none focus:border-[#1A73E8]"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <div className="text-[11px] text-[#4B5563] space-y-0.5 tabular-nums">
+                  <p>
+                    Pack: {draftPricing.canadaPackSize} 💎 ={' '}
+                    <strong className="text-[#111827]">
+                      {formatLocalPrice('CA', draftPricing.canadaPriceCad)}
+                    </strong>
+                  </p>
+                  <p className="text-[#15803D] font-semibold">
+                    Admin Margin: {formatInr(canadaEcon.adminProfitInr)}/min
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={savingCanada}
+                  onClick={() => void handleSaveCanada()}
+                  className="min-h-[38px] px-4 py-1.5 rounded-lg bg-[#1A73E8] text-white text-xs font-semibold hover:bg-[#1557B0] transition-colors disabled:opacity-60 whitespace-nowrap"
+                >
+                  {savingCanada ? 'Saving...' : 'Save Canada'}
+                </button>
+              </div>
+            </div>
           </div>
 
           <div className="flex justify-end">
@@ -815,78 +1028,155 @@ export const SuperAdminPanel: React.FC = () => {
         </form>
       </section>
 
-      {/* 3. Payout Approval Queue & Financial Ledger */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Payout Approvals */}
-        <section className="lg:col-span-5 bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5">
-          <div className="pb-3 border-b border-[#E5E7EB] flex items-center justify-between">
-            <h3 className="text-base font-bold text-[#111827]">Host Payout Approvals</h3>
-            <span className="text-xs font-bold text-[#B45309] font-mono-tabular">
-              {pendingPayouts.length} Due
-            </span>
+      {/* 3. Host Payouts (Earning Requests) Queue */}
+      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E5E7EB]">
+          <div>
+            <h3 className="text-base font-bold text-[#111827]">
+              Host Payouts (Earning Requests)
+            </h3>
+            <p className="text-xs text-[#4B5563]">
+              Send money via your UPI/Bank app, then click Mark as Paid to deduct the balance automatically.
+            </p>
           </div>
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F4F6F9] border border-[#E5E7EB] self-start sm:self-auto shrink-0">
+            <button
+              type="button"
+              onClick={() => setPayoutFilter('pending')}
+              className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                payoutFilter === 'pending'
+                  ? 'bg-white text-[#1A73E8] border border-[#E5E7EB]'
+                  : 'text-[#4B5563]'
+              }`}
+            >
+              Pending ({pendingPayouts.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setPayoutFilter('all')}
+              className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                payoutFilter === 'all'
+                  ? 'bg-white text-[#1A73E8] border border-[#E5E7EB]'
+                  : 'text-[#4B5563]'
+              }`}
+            >
+              All ({payouts.length})
+            </button>
+          </div>
+        </div>
 
-          {payouts.length === 0 ? (
-            <div className="py-8 text-center text-xs text-[#6B7280]">
-              No payout requests yet.
-            </div>
-          ) : (
-            <div className="divide-y divide-[#F3F4F6] mt-2">
-              {payouts.map((p) => (
-                <div key={p.id} className="py-3.5 space-y-2">
-                  <div className="flex items-start justify-between gap-2">
+        {displayedPayouts.length === 0 ? (
+          <div className="py-8 text-center border border-dashed border-[#E5E7EB] rounded-xl bg-[#F9FAFB]">
+            <p className="text-sm font-semibold text-[#111827]">
+              {payoutFilter === 'pending'
+                ? 'No pending host payout requests'
+                : 'No host payout requests yet'}
+            </p>
+            <p className="mt-1 text-xs text-[#6B7280]">
+              Requests submitted from the Host Dashboard appear here in real time.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+            {displayedPayouts.map((p) => {
+              const isPaid = p.status === 'paid' || p.status === 'approved';
+              const isPending = p.status === 'pending';
+              const isBusy = resolvingPayoutId === p.id;
+              return (
+                <div
+                  key={p.id}
+                  className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-4 space-y-3"
+                >
+                  {/* Header: Host Name + Special ID + Status */}
+                  <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[#E5E7EB]">
                     <div className="min-w-0">
                       <p className="text-sm font-bold text-[#111827] truncate">
                         {p.hostName}{' '}
                         <span className="font-mono-tabular text-xs text-[#1A73E8]">
-                          ({p.hostSpecialId})
+                          ({p.hostSpecialId || 'NO-ID'})
                         </span>
                       </p>
                       <p className="text-xs text-[#4B5563] font-mono-tabular truncate">
-                        UPI: {p.upiId} · Mob: {p.mobile}
+                        Mobile: {p.mobile || 'Not linked'}
+                      </p>
+                      <p className="text-[11px] text-[#6B7280] font-mono-tabular mt-0.5">
+                        Requested: {formatPaymentTimestamp(p.createdAt)}
+                        {isPaid && p.paidAt ? ` · Paid: ${formatPaymentTimestamp(p.paidAt)}` : ''}
                       </p>
                     </div>
-                    <span className="text-sm font-bold font-mono-tabular text-[#111827] shrink-0">
-                      {formatInr(p.amountInr)}
-                    </span>
+                    <div className="text-right shrink-0 space-y-1">
+                      <span
+                        className={`inline-block px-2.5 py-0.5 rounded-md border text-[11px] font-semibold whitespace-nowrap ${
+                          isPaid
+                            ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]'
+                            : p.status === 'rejected'
+                              ? 'bg-[#FEF2F2] border-[#FECACA] text-[#DC2626]'
+                              : 'bg-[#FEF7E0] border-[#FDE68A] text-[#B45309]'
+                        }`}
+                      >
+                        {isPaid ? 'Paid' : p.status === 'rejected' ? 'Rejected' : 'Pending'}
+                      </span>
+                      <p className="text-base font-bold font-mono-tabular text-[#111827]">
+                        {formatInr(p.amountInr)}
+                      </p>
+                    </div>
                   </div>
 
-                  {p.status === 'pending' ? (
-                    <div className="flex items-center gap-2">
+                  {/* UPI ID / Bank Details with One-Tap Copy */}
+                  <div className="flex items-center justify-between gap-2 bg-white border border-[#E5E7EB] rounded-xl px-3 py-2.5">
+                    <div className="min-w-0">
+                      <span className="block text-[10px] font-semibold text-[#6B7280] uppercase">
+                        {p.payoutMethod === 'bank' ? 'Bank Account / IFSC' : 'UPI ID'}
+                      </span>
+                      <span className="text-xs sm:text-sm font-bold font-mono-tabular text-[#111827] break-all block">
+                        {p.upiId}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyPayoutDetails(p.id, p.upiId)}
+                      className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[#E5E7EB] bg-[#F4F6F9] hover:bg-[#E8F0FE] text-xs font-semibold text-[#1A73E8] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                    >
+                      {copiedPayoutId === p.id ? (
+                        <Check className="w-3.5 h-3.5 text-[#15803D]" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      <span>{copiedPayoutId === p.id ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  </div>
+
+                  {isPending && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
                       <button
                         type="button"
-                        onClick={() => void adminResolvePayout(p.id, 'approved')}
-                        className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#25D366] text-white text-xs font-semibold hover:bg-[#1FB858] inline-flex items-center gap-1"
+                        disabled={isBusy}
+                        onClick={() => void handleResolvePayout(p.id, 'paid')}
+                        className="sm:col-span-2 min-h-[42px] px-3 py-2 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
                       >
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Approve Payout</span>
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        <span>Mark as Paid (Deduct Balance)</span>
                       </button>
                       <button
                         type="button"
-                        onClick={() => void adminResolvePayout(p.id, 'rejected')}
-                        className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[#E5E7EB] text-[#374151] text-xs font-semibold hover:bg-[#FEF2F2] hover:text-[#DC2626] inline-flex items-center gap-1"
+                        disabled={isBusy}
+                        onClick={() => void handleResolvePayout(p.id, 'rejected')}
+                        className="min-h-[42px] px-3 py-2 rounded-xl bg-[#FEF2F2] border border-[#FECACA] hover:bg-[#FEE2E2] text-[#DC2626] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
                       >
-                        <X className="w-3.5 h-3.5" />
+                        <X className="w-4 h-4 shrink-0" />
                         <span>Reject</span>
                       </button>
                     </div>
-                  ) : (
-                    <p
-                      className={`text-xs font-semibold capitalize ${
-                        p.status === 'approved' ? 'text-[#15803D]' : 'text-[#DC2626]'
-                      }`}
-                    >
-                      Status: {p.status}
-                    </p>
                   )}
                 </div>
-              ))}
-            </div>
-          )}
-        </section>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
-        {/* Financial Ledger */}
-        <section className="lg:col-span-7 bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5">
+      {/* 4. Financial Ledger */}
+      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5">
           <h3 className="text-base font-bold text-[#111827] pb-3 border-b border-[#E5E7EB]">
             Live Financial Ledger
           </h3>
@@ -961,6 +1251,5 @@ export const SuperAdminPanel: React.FC = () => {
           )}
         </section>
       </div>
-    </div>
   );
 };

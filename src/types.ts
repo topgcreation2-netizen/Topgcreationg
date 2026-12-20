@@ -1,10 +1,10 @@
-export type CountryCode = 'IN' | 'SA' | 'AE' | 'QA';
+export type CountryCode = 'IN' | 'SA' | 'AE' | 'QA' | 'CA';
 export type Gender = 'Male' | 'Female';
 export type UserRole = 'user' | 'host' | 'admin';
 export type CallType = 'voice' | 'video';
 export type KycStatus = 'pending' | 'verified' | 'rejected';
 export type FriendStatus = 'pending' | 'accepted' | 'rejected';
-export type PayoutStatus = 'pending' | 'approved' | 'rejected';
+export type PayoutStatus = 'pending' | 'paid' | 'approved' | 'rejected';
 export type PaymentRequestStatus = 'pending' | 'verified' | 'rejected';
 
 export enum OperationType {
@@ -49,7 +49,9 @@ export interface UserAccount {
   city: string;
   languages: string;
   countryCode: CountryCode;
+  country?: CountryCode;
   diamondBalance: number;
+  freeMinutesUsed: boolean;
   earningsInr: number;
   upiId: string;
   isOnline: boolean;
@@ -126,9 +128,11 @@ export interface PayoutRecord {
   hostName: string;
   hostSpecialId: string;
   mobile: string;
-  upiId: string;
+  payoutMethod?: 'upi' | 'bank';
+  upiId: string; // UPI ID or Bank Account / IFSC details
   amountInr: number;
   status: PayoutStatus;
+  paidAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -140,7 +144,7 @@ export interface PaymentRequestRecord {
   userName: string;
   userMobile: string;
   countryCode: CountryCode;
-  currency: 'INR' | 'SAR' | 'AED' | 'QAR';
+  currency: 'INR' | 'SAR' | 'AED' | 'QAR' | 'CAD';
   amountLocal: number;
   amountInr: number;
   diamonds: number;
@@ -156,7 +160,17 @@ export interface PricingConfig {
   saudiPriceSar: number;   // Default 3
   uaePriceAed: number;     // Default 3
   qatarPriceQar: number;   // Default 3
+  canadaPriceCad?: number; // Default 1.49
+  canadaPackSize?: number; // Default 10
   hostRateInrPerMin: number; // Default 3.00
+  updatedAt: string;
+}
+
+export interface CountryPricingRecord {
+  countryCode: CountryCode;
+  currency: 'INR' | 'SAR' | 'AED' | 'QAR' | 'CAD';
+  packSize: number;
+  price: number;
   updatedAt: string;
 }
 
@@ -166,7 +180,7 @@ export interface LedgerRecord {
   userName: string;
   type: 'recharge' | 'call_billing' | 'payout';
   countryCode: CountryCode;
-  currency: 'INR' | 'SAR' | 'AED' | 'QAR';
+  currency: 'INR' | 'SAR' | 'AED' | 'QAR' | 'CAD';
   amountLocal: number;
   amountInr: number;
   diamonds: number;

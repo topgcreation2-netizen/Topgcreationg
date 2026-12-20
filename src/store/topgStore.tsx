@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User as FirebaseUser } from 'firebase/auth';
 import {
   collection,
@@ -84,8 +84,18 @@ function loadLocalState(): StoredLocalState {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<StoredLocalState>;
+      const rawAccounts = parsed.accounts ?? {};
+      const normalizedAccounts: Record<string, UserAccount> = {};
+      for (const [k, acc] of Object.entries(rawAccounts)) {
+        normalizedAccounts[k] = {
+          ...acc,
+          country: acc.country ?? acc.countryCode ?? 'IN',
+          countryCode: acc.countryCode ?? acc.country ?? 'IN',
+          freeMinutesUsed: Boolean(acc.freeMinutesUsed ?? Number(acc.diamondBalance ?? 0) <= 0),
+        };
+      }
       return {
-        accounts: parsed.accounts ?? {},
+        accounts: normalizedAccounts,
         currentUid: parsed.currentUid ?? null,
         nextHostNumber: parsed.nextHostNumber ?? 1001,
         registeredHosts: parsed.registeredHosts ?? [],
@@ -139,7 +149,7 @@ interface TopGContextValue {
   registerWithMobile: (mobile: string, password: string, countryCode: CountryCode) => { ok: boolean; error?: string };
   loginWithMobile: (mobile: string, password: string) => { ok: boolean; error?: string };
   loginAsGuest: (countryCode: CountryCode) => void;
-  loginWithGoogle: () => Promise<{ ok: boolean; error?: string }>;
+  loginWithGoogle: (preferredCountry?: CountryCode) => Promise<{ ok: boolean; error?: string }>;
   logout: () => Promise<void>;
 
   // Profile & User actions
@@ -165,12 +175,20 @@ interface TopGContextValue {
   endActiveCall: (durationSeconds: number) => Promise<void>;
 
   // Host actions
-  requestUpiPayout: (upiId: string, amountInr: number) => Promise<{ ok: boolean; error?: string }>;
+  requestUpiPayout: (
+    payoutDetails: string,
+    amountInr: number,
+    payoutMethod?: 'upi' | 'bank'
+  ) => Promise<{ ok: boolean; error?: string }>;
 
   // Super-Admin actions (strictly locked to authorized admin mobile)
   adminUpdatePricing: (nextPricing: Omit<PricingConfig, 'updatedAt'>) => Promise<void>;
+  adminSaveCountryPricing: (
+    countryCode: CountryCode,
+    input: { packSize: number; price: number }
+  ) => Promise<void>;
   adminUpdateHostStatus: (hostUid: string, updates: { kycStatus?: KycStatus; isBanned?: boolean; isOnline?: boolean }) => Promise<void>;
-  adminResolvePayout: (payoutId: string, decision: 'approved' | 'rejected') => Promise<void>;
+  adminResolvePayout: (payoutId: string, decision: 'paid' | 'approved' | 'rejected') => Promise<void>;
   adminResolvePaymentRequest: (utrId: string, decision: 'verified' | 'rejected') => Promise<void>;
 }
 
@@ -217,6 +235,13 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const currentUser = state.currentUid ? state.accounts[state.currentUid] ?? null : null;
   const cloudSynced = Boolean(firebaseUser && firebaseUser.emailVerified);
+  const latestBalanceRef = useRef<number>(currentUser?.diamondBalance ?? 0);
+  const latestFreeUsedRef = useRef<boolean>(currentUser?.freeMinutesUsed ?? false);
+
+  useEffect(() => {
+    latestBalanceRef.current = currentUser?.diamondBalance ?? 0;
+    latestFreeUsedRef.current = currentUser?.freeMinutesUsed ?? false;
+  }, [currentUser?.uid, currentUser?.diamondBalance, currentUser?.freeMinutesUsed]);
 
   // Live Firestore sync for real users, female hosts, pricing, friend requests, payouts, and ledger
   useEffect(() => {
@@ -233,11 +258,14 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setState((prev) => ({
             ...prev,
             pricing: {
+              ...prev.pricing,
               diamondPackSize: Number(data.diamondPackSize ?? 10),
               indiaPriceInr: Number(data.indiaPriceInr ?? 35),
               saudiPriceSar: Number(data.saudiPriceSar ?? 3),
               uaePriceAed: Number(data.uaePriceAed ?? 3),
               qatarPriceQar: Number(data.qatarPriceQar ?? 3),
+              canadaPriceCad: Number(data.canadaPriceCad ?? prev.pricing.canadaPriceCad ?? 1.49),
+              canadaPackSize: Number(data.canadaPackSize ?? prev.pricing.canadaPackSize ?? 10),
               hostRateInrPerMin: Number(data.hostRateInrPerMin ?? 3),
               updatedAt: new Date().toISOString(),
             },
@@ -247,6 +275,44 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       (error) => {
         if (!String(error).includes('permission-denied')) {
           console.warn('Pricing listener note:', error);
+        }
+      }
+    );
+
+    const unsubCountryPricing = onSnapshot(
+      collection(db, 'country_pricing'),
+      (snap) => {
+        if (snap.empty) return;
+        setState((prev) => {
+          const nextPricing: PricingConfig = { ...prev.pricing };
+          snap.docs.forEach((d) => {
+            const data = d.data();
+            const code = String(data.countryCode ?? d.id) as CountryCode;
+            const packSize = Number(data.packSize);
+            const price = Number(data.price);
+            if (!Number.isFinite(price) || price <= 0) return;
+            if (code === 'CA') {
+              nextPricing.canadaPriceCad = price;
+              if (Number.isFinite(packSize) && packSize >= 1) {
+                nextPricing.canadaPackSize = Math.round(packSize);
+              }
+            } else if (code === 'IN') {
+              nextPricing.indiaPriceInr = price;
+            } else if (code === 'SA') {
+              nextPricing.saudiPriceSar = price;
+            } else if (code === 'AE') {
+              nextPricing.uaePriceAed = price;
+            } else if (code === 'QA') {
+              nextPricing.qatarPriceQar = price;
+            }
+          });
+          nextPricing.updatedAt = new Date().toISOString();
+          return { ...prev, pricing: nextPricing };
+        });
+      },
+      (error) => {
+        if (!String(error).includes('permission-denied')) {
+          console.warn('country_pricing listener note:', error);
         }
       }
     );
@@ -391,7 +457,14 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (!acc) return prev;
           const nextDiamonds = Number(v.diamondBalance ?? acc.diamondBalance);
           const nextEarnings = Number(v.earningsInr ?? acc.earningsInr);
-          if (nextDiamonds === acc.diamondBalance && nextEarnings === acc.earningsInr) {
+          const lockedCountry = (v.country ?? v.countryCode ?? acc.countryCode) as CountryCode;
+          const nextFreeUsed = Boolean(v.freeMinutesUsed ?? acc.freeMinutesUsed);
+          if (
+            nextDiamonds === acc.diamondBalance &&
+            nextEarnings === acc.earningsInr &&
+            lockedCountry === acc.countryCode &&
+            nextFreeUsed === acc.freeMinutesUsed
+          ) {
             return prev;
           }
           return {
@@ -400,7 +473,10 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
               ...prev.accounts,
               [uid]: {
                 ...acc,
+                countryCode: lockedCountry,
+                country: lockedCountry,
                 diamondBalance: nextDiamonds,
+                freeMinutesUsed: nextFreeUsed,
                 earningsInr: nextEarnings,
               },
             },
@@ -414,12 +490,106 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     );
 
+    // Live host_payouts for the logged-in host
+    const myHostPayoutsQuery = query(
+      collection(db, 'host_payouts'),
+      where('hostUid', '==', uid),
+      limit(50)
+    );
+    const unsubMyHostPayouts = onSnapshot(
+      myHostPayoutsQuery,
+      (snap) => {
+        const remotePayouts: PayoutRecord[] = snap.docs.map((d) => {
+          const v = d.data();
+          return {
+            id: d.id,
+            hostUid: String(v.hostUid ?? uid),
+            hostName: String(v.hostName ?? 'Host'),
+            hostSpecialId: String(v.hostSpecialId ?? ''),
+            mobile: String(v.mobile ?? ''),
+            payoutMethod: (v.payoutMethod as 'upi' | 'bank') ?? 'upi',
+            upiId: String(v.upiId ?? ''),
+            amountInr: Number(v.amountInr ?? 0),
+            status: (v.status as PayoutRecord['status']) ?? 'pending',
+            paidAt: v.paidAt ? extractTimestampIso(v.paidAt) : undefined,
+            createdAt: extractTimestampIso(v.createdAt),
+            updatedAt: extractTimestampIso(v.updatedAt),
+          };
+        });
+        setState((prev) => {
+          const remoteMap = new Map(remotePayouts.map((p) => [p.id, p]));
+          const merged = [
+            ...remotePayouts,
+            ...prev.payouts.filter((p) => !remoteMap.has(p.id)),
+          ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+          return { ...prev, payouts: merged };
+        });
+      },
+      (error) => {
+        if (!String(error).includes('permission-denied')) {
+          console.warn('host_payouts listener note:', error);
+        }
+      }
+    );
+
+    // Sync call sessions received by this host for real talk-time & earnings totals
+    const myHostCallsQuery = query(
+      collection(db, 'callSessions'),
+      where('hostUid', '==', uid),
+      limit(100)
+    );
+    const unsubMyHostCalls = onSnapshot(
+      myHostCallsQuery,
+      (snap) => {
+        const remoteCalls: CallRecord[] = snap.docs.map((d) => {
+          const v = d.data();
+          return {
+            id: d.id,
+            roomId: String(v.roomId ?? ''),
+            callerUid: String(v.callerUid ?? ''),
+            callerName: String(v.callerName ?? 'Caller'),
+            callerAge: 24,
+            callerGender: 'Male',
+            hostUid: String(v.hostUid ?? uid),
+            hostName: String(v.hostName ?? 'Host'),
+            hostSpecialId: String(v.hostSpecialId ?? ''),
+            hostPhotoUrl: '',
+            callType: (v.callType as CallType) ?? 'voice',
+            countryCode: (v.countryCode as CountryCode) ?? 'IN',
+            durationSeconds: Number(v.durationSeconds ?? 0),
+            diamondsDeducted: Number(v.diamondsDeducted ?? 0),
+            hostEarnedInr: Number(v.hostEarnedInr ?? 0),
+            adminProfitInr: Number(v.adminProfitInr ?? 0),
+            status: (v.status as 'active' | 'ended') ?? 'ended',
+            createdAt: extractTimestampIso(v.createdAt),
+            updatedAt: extractTimestampIso(v.updatedAt),
+          };
+        });
+        setState((prev) => {
+          const remoteMap = new Map(remoteCalls.map((c) => [c.id, c]));
+          const merged = [
+            ...remoteCalls,
+            ...prev.callHistory.filter((c) => !remoteMap.has(c.id)),
+          ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+          return { ...prev, callHistory: merged };
+        });
+      },
+      (error) => {
+        if (!String(error).includes('permission-denied')) {
+          console.warn('callSessions listener note:', error);
+        }
+      }
+    );
+
     return () => {
       unsubPricing();
+      unsubCountryPricing();
       unsubHosts();
       unsubIncoming();
       unsubUserPayments();
       unsubPrivate();
+      unsubMyHostPayouts();
+      unsubMyHostCalls();
     };
   }, [authReady, firebaseUser]);
 
@@ -431,8 +601,9 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       getDocs(query(collection(db, 'payoutRequests'), limit(50))),
       getDocs(query(collection(db, 'ledgerTransactions'), limit(50))),
       getDocs(query(collection(db, 'userPrivate'), limit(50))),
+      getDocs(query(collection(db, 'callSessions'), limit(200))),
     ])
-      .then(([payoutSnap, ledgerSnap, privateSnap]) => {
+      .then(([payoutSnap, ledgerSnap, privateSnap, callSnap]) => {
         const privateMap = new Map<string, { mobile: string; earningsInr: number }>();
         privateSnap.docs.forEach((d) => {
           const v = d.data();
@@ -451,11 +622,37 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
             hostName: String(v.hostName),
             hostSpecialId: String(v.hostSpecialId),
             mobile: priv?.mobile ?? '',
+            payoutMethod: 'upi',
             upiId: String(v.upiId),
             amountInr: Number(v.amountInr),
             status: v.status as PayoutRecord['status'],
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
+            createdAt: extractTimestampIso(v.createdAt),
+            updatedAt: extractTimestampIso(v.updatedAt),
+          };
+        });
+
+        const remoteCalls: CallRecord[] = callSnap.docs.map((d) => {
+          const v = d.data();
+          return {
+            id: d.id,
+            roomId: String(v.roomId ?? ''),
+            callerUid: String(v.callerUid ?? ''),
+            callerName: String(v.callerName ?? 'Caller'),
+            callerAge: 24,
+            callerGender: 'Male',
+            hostUid: String(v.hostUid ?? ''),
+            hostName: String(v.hostName ?? 'Host'),
+            hostSpecialId: String(v.hostSpecialId ?? ''),
+            hostPhotoUrl: '',
+            callType: (v.callType as CallType) ?? 'voice',
+            countryCode: (v.countryCode as CountryCode) ?? 'IN',
+            durationSeconds: Number(v.durationSeconds ?? 0),
+            diamondsDeducted: Number(v.diamondsDeducted ?? 0),
+            hostEarnedInr: Number(v.hostEarnedInr ?? 0),
+            adminProfitInr: Number(v.adminProfitInr ?? 0),
+            status: (v.status as 'active' | 'ended') ?? 'ended',
+            createdAt: extractTimestampIso(v.createdAt),
+            updatedAt: extractTimestampIso(v.updatedAt),
           };
         });
 
@@ -474,7 +671,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
             hostEarnedInr: Number(v.hostEarnedInr ?? 0),
             adminProfitInr: Number(v.adminProfitInr ?? 0),
             note: `${v.type} · ${v.diamonds} Diamonds`,
-            createdAt: new Date().toISOString(),
+            createdAt: extractTimestampIso(v.createdAt),
           };
         });
 
@@ -489,17 +686,57 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
           });
           const payoutIds = new Set(remotePayouts.map((p) => p.id));
           const ledgerIds = new Set(remoteLedger.map((l) => l.id));
+          const callIds = new Set(remoteCalls.map((c) => c.id));
           return {
             ...prev,
             hostOverrides: nextOverrides,
             payouts: [...remotePayouts, ...prev.payouts.filter((p) => !payoutIds.has(p.id))],
             ledger: [...remoteLedger, ...prev.ledger.filter((l) => !ledgerIds.has(l.id))],
+            callHistory: [...remoteCalls, ...prev.callHistory.filter((c) => !callIds.has(c.id))],
           };
         });
       })
       .catch((error) => {
         handleFirestoreError(error, OperationType.LIST, 'payoutRequests');
       });
+
+    // Live Host Payouts (Earning Requests) queue for Super-Admin
+    const adminHostPayoutsQuery = query(collection(db, 'host_payouts'), limit(100));
+    const unsubAdminHostPayouts = onSnapshot(
+      adminHostPayoutsQuery,
+      (snap) => {
+        const remoteHostPayouts: PayoutRecord[] = snap.docs.map((d) => {
+          const v = d.data();
+          return {
+            id: d.id,
+            hostUid: String(v.hostUid ?? ''),
+            hostName: String(v.hostName ?? 'Host'),
+            hostSpecialId: String(v.hostSpecialId ?? ''),
+            mobile: String(v.mobile ?? ''),
+            payoutMethod: (v.payoutMethod as 'upi' | 'bank') ?? 'upi',
+            upiId: String(v.upiId ?? ''),
+            amountInr: Number(v.amountInr ?? 0),
+            status: (v.status as PayoutRecord['status']) ?? 'pending',
+            paidAt: v.paidAt ? extractTimestampIso(v.paidAt) : undefined,
+            createdAt: extractTimestampIso(v.createdAt),
+            updatedAt: extractTimestampIso(v.updatedAt),
+          };
+        });
+        setState((prev) => {
+          const remoteMap = new Map(remoteHostPayouts.map((p) => [p.id, p]));
+          const merged = [
+            ...remoteHostPayouts,
+            ...prev.payouts.filter((p) => !remoteMap.has(p.id)),
+          ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+          return { ...prev, payouts: merged };
+        });
+      },
+      (error) => {
+        if (!String(error).includes('permission-denied')) {
+          console.warn('host_payouts admin listener note:', error);
+        }
+      }
+    );
 
     // Live Payment Verification queue for Super-Admin (bounded to 100 latest requests)
     const adminPaymentsQuery = query(collection(db, 'payment_requests'), limit(100));
@@ -540,6 +777,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
 
     return () => {
+      unsubAdminHostPayouts();
       unsubAdminPayments();
     };
   }, [authReady, firebaseUser]);
@@ -661,7 +899,9 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         city: '',
         languages: 'Hindi, English',
         countryCode,
-        diamondBalance: 10,
+        country: countryCode,
+        diamondBalance: 4,
+        freeMinutesUsed: false,
         earningsInr: 0,
         upiId: '',
         isOnline: true,
@@ -678,7 +918,11 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         accounts: { ...prev.accounts, [uid]: newAccount },
         currentUid: uid,
       }));
-      showToast(isAdmin ? 'Signed in to Admin Console.' : 'Account created.');
+      showToast(
+        isAdmin
+          ? 'Signed in to Admin Console.'
+          : 'Account created! 4 Free Diamonds (4 mins trial) added.'
+      );
       return { ok: true };
     },
     [state.accounts, showToast]
@@ -728,7 +972,9 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         city: '',
         languages: 'Hindi, English',
         countryCode,
-        diamondBalance: 10,
+        country: countryCode,
+        diamondBalance: 4,
+        freeMinutesUsed: false,
         earningsInr: 0,
         upiId: '',
         isOnline: true,
@@ -744,12 +990,12 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         accounts: { ...prev.accounts, [uid]: guestAccount },
         currentUid: uid,
       }));
-      showToast(`Entered as ${guestId}.`);
+      showToast(`Entered as ${guestId}. 4 Free Diamonds (4 mins trial) added.`);
     },
     [showToast]
   );
 
-  const loginWithGoogle = useCallback(async () => {
+  const loginWithGoogle = useCallback(async (preferredCountry: CountryCode = 'IN') => {
     try {
       const result = await signInWithPopup(auth, googleProvider);
       const fbUser = result.user;
@@ -771,6 +1017,10 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const storedMobile = normalizeMobile(String(existingPrivate?.mobile ?? ''));
       const hasAdminMobile = storedMobile === SUPER_ADMIN_MOBILE;
+      const lockedCountry = (
+        existingPrivate?.country ?? existingPrivate?.countryCode ?? preferredCountry
+      ) as CountryCode;
+      const isNewPrivate = !existingPrivate;
 
       const mergedAccount: UserAccount = {
         uid,
@@ -787,8 +1037,12 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         photoUrl: String(existingPublic?.photoUrl ?? fbUser.photoURL ?? ''),
         city: String(existingPublic?.city ?? ''),
         languages: String(existingPublic?.languages ?? 'Hindi, English'),
-        countryCode: (existingPrivate?.countryCode as CountryCode) ?? 'IN',
-        diamondBalance: Number(existingPrivate?.diamondBalance ?? 10),
+        countryCode: lockedCountry,
+        country: lockedCountry,
+        diamondBalance: isNewPrivate ? 4 : Number(existingPrivate?.diamondBalance ?? 0),
+        freeMinutesUsed: isNewPrivate
+          ? false
+          : Boolean(existingPrivate?.freeMinutesUsed ?? Number(existingPrivate?.diamondBalance ?? 0) <= 0),
         earningsInr: Number(existingPrivate?.earningsInr ?? 0),
         upiId: String(existingPrivate?.upiId ?? ''),
         isOnline: Boolean(existingPublic?.isOnline ?? true),
@@ -805,7 +1059,11 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         accounts: { ...prev.accounts, [uid]: mergedAccount },
         currentUid: uid,
       }));
-      showToast('Connected with Firebase Cloud Sync.');
+      showToast(
+        isNewPrivate
+          ? 'Connected! 4 Free Diamonds (4 mins trial) added.'
+          : 'Connected with Firebase Cloud Sync.'
+      );
       return { ok: true };
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Google Sign-In cancelled.';
@@ -940,8 +1198,8 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (privSnap.exists()) {
             await updateDoc(privRef, {
               mobile: updatedUser.mobile,
-              countryCode: updatedUser.countryCode,
               diamondBalance: updatedUser.diamondBalance,
+              freeMinutesUsed: updatedUser.freeMinutesUsed,
               specialId: updatedUser.specialId,
               updatedAt: serverTimestamp(),
             });
@@ -950,7 +1208,9 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
               uid: updatedUser.uid,
               mobile: updatedUser.mobile,
               countryCode: updatedUser.countryCode,
+              country: updatedUser.countryCode,
               diamondBalance: updatedUser.diamondBalance,
+              freeMinutesUsed: updatedUser.freeMinutesUsed,
               earningsInr: 0,
               upiId: updatedUser.upiId,
               guestId: updatedUser.guestId ?? '',
@@ -973,25 +1233,12 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [currentUser, state.nextHostNumber, showToast]
   );
 
+  // Country is permanently locked to the user's registration country after login
   const updateCountry = useCallback(
-    async (countryCode: CountryCode) => {
+    async (_countryCode: CountryCode) => {
       if (!currentUser) return;
-      const updated = { ...currentUser, countryCode, updatedAt: new Date().toISOString() };
-      setState((prev) => ({
-        ...prev,
-        accounts: { ...prev.accounts, [updated.uid]: updated },
-      }));
-      if (auth.currentUser && auth.currentUser.uid === updated.uid && auth.currentUser.emailVerified) {
-        try {
-          await updateDoc(doc(db, 'userPrivate', updated.uid), {
-            countryCode,
-            updatedAt: serverTimestamp(),
-          });
-        } catch (error) {
-          handleFirestoreError(error, OperationType.UPDATE, `userPrivate/${updated.uid}`);
-        }
-      }
-      showToast(`Billing region: ${COUNTRIES[countryCode].name} (${COUNTRIES[countryCode].currency})`);
+      const meta = COUNTRIES[currentUser.countryCode];
+      showToast(`Your billing country is permanently locked to ${meta.name} (${meta.currency}).`);
     },
     [currentUser, showToast]
   );
@@ -1022,11 +1269,12 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [currentUser, showToast]);
 
   const rechargeDiamonds = useCallback(
-    async (packMultiplier: number, countryCode: CountryCode) => {
+    async (packMultiplier: number, _countryCode: CountryCode) => {
       if (!currentUser) return;
+      const lockedCountry = currentUser.countryCode;
       const diamondsToAdd = state.pricing.diamondPackSize * packMultiplier;
-      const localPrice = getCountryPackPrice(countryCode, state.pricing) * packMultiplier;
-      const countryMeta = COUNTRIES[countryCode];
+      const localPrice = getCountryPackPrice(lockedCountry, state.pricing) * packMultiplier;
+      const countryMeta = COUNTRIES[lockedCountry];
       const amountInr = Number((localPrice * countryMeta.inrExchangeRate).toFixed(2));
       const estimatedAdminShare = Number(
         Math.max(0, amountInr - diamondsToAdd * state.pricing.hostRateInrPerMin).toFixed(2)
@@ -1041,7 +1289,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         userUid: currentUser.uid,
         userName: currentUser.name || currentUser.guestId || currentUser.mobile || 'TopG User',
         type: 'recharge',
-        countryCode,
+        countryCode: lockedCountry,
         currency: countryMeta.currency,
         amountLocal: localPrice,
         amountInr,
@@ -1058,7 +1306,6 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
           ...prev.accounts,
           [currentUser.uid]: {
             ...currentUser,
-            countryCode,
             diamondBalance: nextBalance,
             updatedAt: now,
           },
@@ -1070,7 +1317,6 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         try {
           await Promise.all([
             updateDoc(doc(db, 'userPrivate', currentUser.uid), {
-              countryCode,
               diamondBalance: nextBalance,
               updatedAt: serverTimestamp(),
             }),
@@ -1078,7 +1324,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
               userUid: currentUser.uid,
               userName: ledgerItem.userName.slice(0, 60),
               type: 'recharge',
-              countryCode,
+              countryCode: lockedCountry,
               currency: countryMeta.currency,
               amountLocal: localPrice,
               amountInr,
@@ -1123,9 +1369,10 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { ok: false, error: 'This UTR number has already been used.' };
       }
 
+      const lockedCountry = currentUser.countryCode;
       const diamonds = state.pricing.diamondPackSize * input.packMultiplier;
-      const localPrice = getCountryPackPrice(input.countryCode, state.pricing) * input.packMultiplier;
-      const countryMeta = COUNTRIES[input.countryCode];
+      const localPrice = getCountryPackPrice(lockedCountry, state.pricing) * input.packMultiplier;
+      const countryMeta = COUNTRIES[lockedCountry];
       const amountInr = Number((localPrice * countryMeta.inrExchangeRate).toFixed(2));
       const cleanNote = (input.paymentTimeNote ?? '').trim().slice(0, 80);
       const userName = (currentUser.name || currentUser.guestId || currentUser.mobile || 'TopG User').slice(0, 60);
@@ -1156,7 +1403,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
             userUid: currentUser.uid,
             userName,
             userMobile,
-            countryCode: input.countryCode,
+            countryCode: lockedCountry,
             currency: countryMeta.currency,
             amountLocal: localPrice,
             amountInr,
@@ -1189,7 +1436,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         userUid: currentUser.uid,
         userName,
         userMobile,
-        countryCode: input.countryCode,
+        countryCode: lockedCountry,
         currency: countryMeta.currency,
         amountLocal: localPrice,
         amountInr,
@@ -1333,7 +1580,8 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     (host: HostDirectoryItem, callType: CallType): { ok: boolean; reason?: 'insufficient_diamonds' | 'banned' } => {
       if (!currentUser) return { ok: false, reason: 'insufficient_diamonds' };
       if (host.isBanned) return { ok: false, reason: 'banned' };
-      if (currentUser.diamondBalance < 1) {
+      const isFemaleHost = currentUser.gender === 'Female';
+      if (!isFemaleHost && currentUser.diamondBalance < 1) {
         return { ok: false, reason: 'insufficient_diamonds' };
       }
 
@@ -1382,8 +1630,18 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!currentUser || !activeCall) {
       return { endedDueToZeroBalance: true, remainingDiamonds: 0 };
     }
+    if (currentUser.gender === 'Female') {
+      // Female Hosts receive and return calls 100% free — never deduct Diamonds
+      return {
+        endedDueToZeroBalance: false,
+        remainingDiamonds: latestBalanceRef.current,
+      };
+    }
     const econ = calculateMinuteEconomics(currentUser.countryCode, state.pricing);
-    const nextDiamonds = Math.max(0, currentUser.diamondBalance - 1);
+    const nextDiamonds = Math.max(0, latestBalanceRef.current - 1);
+    const nextFreeMinutesUsed = latestFreeUsedRef.current || nextDiamonds <= 0;
+    latestBalanceRef.current = nextDiamonds;
+    latestFreeUsedRef.current = nextFreeMinutesUsed;
     const now = new Date().toISOString();
 
     setState((prev) => {
@@ -1392,6 +1650,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const updatedAcc: UserAccount = {
         ...acc,
         diamondBalance: nextDiamonds,
+        freeMinutesUsed: nextFreeMinutesUsed,
         updatedAt: now,
       };
       const hostCurrentOverride = prev.hostOverrides[activeCall.host.uid] ?? {};
@@ -1423,6 +1682,18 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         },
       };
     });
+
+    if (auth.currentUser && auth.currentUser.uid === currentUser.uid && auth.currentUser.emailVerified) {
+      void updateDoc(doc(db, 'userPrivate', currentUser.uid), {
+        diamondBalance: nextDiamonds,
+        freeMinutesUsed: nextFreeMinutesUsed,
+        updatedAt: serverTimestamp(),
+      }).catch((error) => {
+        if (!String(error).includes('not-found')) {
+          console.warn('Balance tick sync note:', error);
+        }
+      });
+    }
 
     setActiveCall((prev) =>
       prev
@@ -1526,7 +1797,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (auth.currentUser && auth.currentUser.uid === currentUser.uid && auth.currentUser.emailVerified) {
         try {
-          await Promise.all([
+          const writes: Promise<unknown>[] = [
             updateDoc(doc(db, 'callSessions', endedCallCopy.callId), {
               durationSeconds,
               diamondsDeducted: endedCallCopy.diamondsUsed,
@@ -1535,11 +1806,17 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
               status: 'ended',
               updatedAt: serverTimestamp(),
             }),
-            updateDoc(doc(db, 'userPrivate', currentUser.uid), {
-              diamondBalance: currentUser.diamondBalance,
-              updatedAt: serverTimestamp(),
-            }),
-          ]);
+          ];
+          if (currentUser.gender !== 'Female') {
+            writes.push(
+              updateDoc(doc(db, 'userPrivate', currentUser.uid), {
+                diamondBalance: latestBalanceRef.current,
+                freeMinutesUsed: latestFreeUsedRef.current,
+                updatedAt: serverTimestamp(),
+              })
+            );
+          }
+          await Promise.all(writes);
         } catch (error) {
           handleFirestoreError(error, OperationType.UPDATE, `callSessions/${endedCallCopy.callId}`);
         }
@@ -1549,45 +1826,69 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   // =========================================================
-  // Host UPI Withdrawal
+  // Host Withdrawal Request (UPI or Bank Account / IFSC -> host_payouts)
   // =========================================================
   const requestUpiPayout = useCallback(
-    async (upiId: string, amountInr: number) => {
+    async (
+      payoutDetails: string,
+      amountInr: number,
+      payoutMethod: 'upi' | 'bank' = 'upi'
+    ) => {
       if (!currentUser) return { ok: false, error: 'Please sign in first.' };
-      const cleanUpi = upiId.trim();
-      if (!cleanUpi.includes('@') || cleanUpi.length < 5) {
-        return { ok: false, error: 'Enter a valid UPI ID (e.g., name@okaxis or name@ybl).' };
+      const cleanDetails = payoutDetails.trim().slice(0, 160);
+      if (payoutMethod === 'upi') {
+        if (!cleanDetails.includes('@') || cleanDetails.length < 5) {
+          return { ok: false, error: 'Enter a valid UPI ID (e.g., name@upi or name@okaxis).' };
+        }
+      } else if (cleanDetails.length < 8) {
+        return { ok: false, error: 'Enter valid Bank Account Number & IFSC details.' };
       }
+
+      const pendingTotal = state.payouts
+        .filter(
+          (p) =>
+            p.status === 'pending' &&
+            (p.hostUid === currentUser.uid ||
+              (currentUser.specialId && p.hostSpecialId === currentUser.specialId))
+        )
+        .reduce((sum, p) => sum + p.amountInr, 0);
+      const availableToRequest = Math.max(0, Number((currentUser.earningsInr - pendingTotal).toFixed(2)));
+
       if (amountInr < 10) {
-        return { ok: false, error: 'Minimum UPI withdrawal amount is ₹10.' };
+        return { ok: false, error: 'Minimum payout request amount is ₹10.' };
       }
-      if (amountInr > currentUser.earningsInr) {
-        return { ok: false, error: 'Withdrawal amount exceeds your available wallet balance.' };
+      if (amountInr > availableToRequest) {
+        return {
+          ok: false,
+          error: `Amount exceeds your available balance (₹${availableToRequest.toFixed(2)} available after pending requests).`,
+        };
       }
 
       const now = new Date().toISOString();
-      const payoutId = `pay_${Date.now().toString(36)}_${Math.floor(Math.random() * 999)}`;
+      const payoutId = `hp_${Date.now().toString(36)}_${Math.floor(Math.random() * 999)}`;
+      const mobile = (currentUser.mobile || currentUser.guestId || 'Unlinked').slice(0, 32);
       const record: PayoutRecord = {
         id: payoutId,
         hostUid: currentUser.uid,
-        hostName: currentUser.name || 'Host',
+        hostName: (currentUser.name || 'Host').slice(0, 60),
         hostSpecialId: currentUser.specialId || '',
-        mobile: currentUser.mobile || currentUser.guestId || 'N/A',
-        upiId: cleanUpi,
+        mobile,
+        payoutMethod,
+        upiId: cleanDetails,
         amountInr,
         status: 'pending',
         createdAt: now,
         updatedAt: now,
       };
 
+      // Do NOT deduct balance yet — balance is deducted when Super-Admin clicks "Mark as Paid (Deduct Balance)"
       setState((prev) => ({
         ...prev,
         accounts: {
           ...prev.accounts,
           [currentUser.uid]: {
             ...currentUser,
-            upiId: cleanUpi,
-            earningsInr: Number((currentUser.earningsInr - amountInr).toFixed(2)),
+            upiId: payoutMethod === 'upi' ? cleanDetails : currentUser.upiId,
             updatedAt: now,
           },
         },
@@ -1596,25 +1897,27 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (auth.currentUser && auth.currentUser.uid === currentUser.uid && auth.currentUser.emailVerified) {
         try {
-          await setDoc(doc(db, 'payoutRequests', payoutId), {
+          await setDoc(doc(db, 'host_payouts', payoutId), {
             hostUid: record.hostUid,
-            hostName: record.hostName.slice(0, 60),
+            hostName: record.hostName,
             hostSpecialId: record.hostSpecialId,
-            upiId: cleanUpi.slice(0, 80),
+            mobile: record.mobile,
+            payoutMethod,
+            upiId: cleanDetails,
             amountInr,
             status: 'pending',
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
         } catch (error) {
-          handleFirestoreError(error, OperationType.CREATE, `payoutRequests/${payoutId}`);
+          handleFirestoreError(error, OperationType.CREATE, `host_payouts/${payoutId}`);
         }
       }
 
-      showToast(`UPI withdrawal of ₹${amountInr} submitted.`);
+      showToast(`Payout request of ₹${amountInr} submitted.`);
       return { ok: true };
     },
-    [currentUser, showToast]
+    [currentUser, state.payouts, showToast]
   );
 
   // =========================================================
@@ -1623,24 +1926,94 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const adminUpdatePricing = useCallback(
     async (nextPricing: Omit<PricingConfig, 'updatedAt'>) => {
       if (!isSuperAdminAccount(currentUser)) return;
-      const updated: PricingConfig = {
+      const normalizedCanadaPrice = Number(nextPricing.canadaPriceCad ?? state.pricing.canadaPriceCad ?? 1.49);
+      const normalizedCanadaPack = Math.max(
+        1,
+        Math.round(Number(nextPricing.canadaPackSize ?? state.pricing.canadaPackSize ?? 10))
+      );
+      const payload = {
         ...nextPricing,
+        canadaPriceCad: normalizedCanadaPrice,
+        canadaPackSize: normalizedCanadaPack,
+      };
+      const updated: PricingConfig = {
+        ...payload,
         updatedAt: new Date().toISOString(),
       };
       setState((prev) => ({ ...prev, pricing: updated }));
 
       if (auth.currentUser && auth.currentUser.emailVerified && auth.currentUser.email === 'a24976150@gmail.com') {
         try {
-          await setDoc(doc(db, 'appConfig', 'pricing'), {
-            ...nextPricing,
-            updatedAt: serverTimestamp(),
-          });
+          await Promise.all([
+            setDoc(doc(db, 'appConfig', 'pricing'), {
+              ...payload,
+              updatedAt: serverTimestamp(),
+            }),
+            setDoc(doc(db, 'country_pricing', 'CA'), {
+              countryCode: 'CA',
+              currency: 'CAD',
+              packSize: normalizedCanadaPack,
+              price: normalizedCanadaPrice,
+              updatedAt: serverTimestamp(),
+            }),
+          ]);
         } catch (error) {
           handleFirestoreError(error, OperationType.WRITE, 'appConfig/pricing');
         }
       }
 
       showToast('Live Diamond pack & multi-country prices updated.');
+    },
+    [currentUser, state.pricing.canadaPriceCad, state.pricing.canadaPackSize, showToast]
+  );
+
+  const adminSaveCountryPricing = useCallback(
+    async (countryCode: CountryCode, input: { packSize: number; price: number }) => {
+      if (!isSuperAdminAccount(currentUser)) return;
+      const meta = COUNTRIES[countryCode];
+      const cleanPack = Math.max(1, Math.min(10000, Math.round(Number(input.packSize) || 10)));
+      const cleanPrice = Number(Math.max(0.01, Math.min(100000, Number(input.price) || 0.01)).toFixed(2));
+      const nowIso = new Date().toISOString();
+
+      setState((prev) => {
+        const nextPricing: PricingConfig = {
+          ...prev.pricing,
+          updatedAt: nowIso,
+        };
+        if (countryCode === 'CA') {
+          nextPricing.canadaPackSize = cleanPack;
+          nextPricing.canadaPriceCad = cleanPrice;
+        } else if (countryCode === 'IN') {
+          nextPricing.indiaPriceInr = cleanPrice;
+          nextPricing.diamondPackSize = cleanPack;
+        } else if (countryCode === 'SA') {
+          nextPricing.saudiPriceSar = cleanPrice;
+          nextPricing.diamondPackSize = cleanPack;
+        } else if (countryCode === 'AE') {
+          nextPricing.uaePriceAed = cleanPrice;
+          nextPricing.diamondPackSize = cleanPack;
+        } else if (countryCode === 'QA') {
+          nextPricing.qatarPriceQar = cleanPrice;
+          nextPricing.diamondPackSize = cleanPack;
+        }
+        return { ...prev, pricing: nextPricing };
+      });
+
+      if (auth.currentUser && auth.currentUser.emailVerified && auth.currentUser.email === 'a24976150@gmail.com') {
+        try {
+          await setDoc(doc(db, 'country_pricing', countryCode), {
+            countryCode,
+            currency: meta.currency,
+            packSize: cleanPack,
+            price: cleanPrice,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.WRITE, `country_pricing/${countryCode}`);
+        }
+      }
+
+      showToast(`${meta.flag} ${meta.name} pricing saved: ${cleanPack} 💎 = ${countryCode === 'CA' ? `$${cleanPrice.toFixed(2)} CAD` : `${cleanPrice} ${meta.currency}`}`);
     },
     [currentUser, showToast]
   );
@@ -1696,46 +2069,64 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const adminResolvePayout = useCallback(
-    async (payoutId: string, decision: 'approved' | 'rejected') => {
+    async (payoutId: string, decision: 'paid' | 'approved' | 'rejected') => {
       if (!isSuperAdminAccount(currentUser)) return;
       const now = new Date().toISOString();
       const target = state.payouts.find((p) => p.id === payoutId);
       if (!target || target.status !== 'pending') return;
 
+      const isPaid = decision === 'paid' || decision === 'approved';
+      const nextStatus: PayoutRecord['status'] = isPaid ? 'paid' : 'rejected';
+      const txId = `tx_pay_${Date.now().toString(36)}`;
+
       setState((prev) => {
         const nextPayouts = prev.payouts.map((p) =>
-          p.id === payoutId ? { ...p, status: decision, updatedAt: now } : p
+          p.id === payoutId
+            ? {
+                ...p,
+                status: nextStatus,
+                paidAt: isPaid ? now : p.paidAt,
+                updatedAt: now,
+              }
+            : p
         );
-        const nextLedger =
-          decision === 'approved'
-            ? [
-                {
-                  id: `tx_pay_${Date.now().toString(36)}`,
-                  userUid: target.hostUid,
-                  userName: `${target.hostName} (${target.hostSpecialId})`,
-                  type: 'payout' as const,
-                  countryCode: 'IN' as const,
-                  currency: 'INR' as const,
-                  amountLocal: target.amountInr,
-                  amountInr: target.amountInr,
-                  diamonds: 0,
-                  hostEarnedInr: target.amountInr,
-                  adminProfitInr: 0,
-                  note: `UPI Payout Approved -> ${target.upiId}`,
-                  createdAt: now,
-                },
-                ...prev.ledger,
-              ]
-            : prev.ledger;
+        const nextLedger = isPaid
+          ? [
+              {
+                id: txId,
+                userUid: target.hostUid,
+                userName: `${target.hostName} (${target.hostSpecialId})`,
+                type: 'payout' as const,
+                countryCode: 'IN' as const,
+                currency: 'INR' as const,
+                amountLocal: target.amountInr,
+                amountInr: target.amountInr,
+                diamonds: 0,
+                hostEarnedInr: target.amountInr,
+                adminProfitInr: 0,
+                note: `Host Payout Marked Paid -> ${target.upiId}`,
+                createdAt: now,
+              },
+              ...prev.ledger,
+            ]
+          : prev.ledger;
 
         const hostAcc = prev.accounts[target.hostUid];
+        const prevHostOv = prev.hostOverrides[target.hostUid] ?? {};
+        const prevHostEntry = prev.registeredHosts.find((h) => h.uid === target.hostUid);
+        const prevEarnings =
+          hostAcc?.earningsInr ?? prevHostOv.earningsInr ?? prevHostEntry?.earningsInr ?? 0;
+        const deductedEarnings = isPaid
+          ? Number(Math.max(0, prevEarnings - target.amountInr).toFixed(2))
+          : prevEarnings;
+
         const nextAccounts =
-          decision === 'rejected' && hostAcc
+          isPaid && hostAcc
             ? {
                 ...prev.accounts,
                 [target.hostUid]: {
                   ...hostAcc,
-                  earningsInr: Number((hostAcc.earningsInr + target.amountInr).toFixed(2)),
+                  earningsInr: deductedEarnings,
                   updatedAt: now,
                 },
               }
@@ -1744,6 +2135,15 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return {
           ...prev,
           accounts: nextAccounts,
+          hostOverrides: isPaid
+            ? {
+                ...prev.hostOverrides,
+                [target.hostUid]: {
+                  ...prevHostOv,
+                  earningsInr: deductedEarnings,
+                },
+              }
+            : prev.hostOverrides,
           payouts: nextPayouts,
           ledger: nextLedger,
         };
@@ -1751,18 +2151,54 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (auth.currentUser && auth.currentUser.emailVerified && auth.currentUser.email === 'a24976150@gmail.com') {
         try {
-          await updateDoc(doc(db, 'payoutRequests', payoutId), {
-            status: decision,
-            updatedAt: serverTimestamp(),
-          });
+          const hpRef = doc(db, 'host_payouts', payoutId);
+          const hpSnap = await getDoc(hpRef);
+          if (hpSnap.exists()) {
+            await updateDoc(hpRef, {
+              status: nextStatus,
+              ...(isPaid ? { paidAt: serverTimestamp() } : {}),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            await updateDoc(doc(db, 'payoutRequests', payoutId), {
+              status: isPaid ? 'approved' : 'rejected',
+              updatedAt: serverTimestamp(),
+            });
+          }
+
+          if (isPaid) {
+            const hostPrivRef = doc(db, 'userPrivate', target.hostUid);
+            const hostPrivSnap = await getDoc(hostPrivRef);
+            if (hostPrivSnap.exists()) {
+              const currBal = Number(hostPrivSnap.data().earningsInr ?? 0);
+              const nextBal = Number(Math.max(0, currBal - target.amountInr).toFixed(2));
+              await updateDoc(hostPrivRef, {
+                earningsInr: nextBal,
+                updatedAt: serverTimestamp(),
+              });
+            }
+            await setDoc(doc(db, 'ledgerTransactions', txId), {
+              userUid: target.hostUid,
+              userName: `${target.hostName} (${target.hostSpecialId})`.slice(0, 60),
+              type: 'payout',
+              countryCode: 'IN',
+              currency: 'INR',
+              amountLocal: target.amountInr,
+              amountInr: target.amountInr,
+              diamonds: 0,
+              hostEarnedInr: target.amountInr,
+              adminProfitInr: 0,
+              createdAt: serverTimestamp(),
+            });
+          }
         } catch (error) {
-          handleFirestoreError(error, OperationType.UPDATE, `payoutRequests/${payoutId}`);
+          handleFirestoreError(error, OperationType.UPDATE, `host_payouts/${payoutId}`);
         }
       }
 
       showToast(
-        decision === 'approved'
-          ? `Payout of ₹${target.amountInr} approved for ${target.hostName}.`
+        isPaid
+          ? `Marked Paid! ₹${target.amountInr} deducted from ${target.hostName}'s pending earnings.`
           : `Payout request rejected.`
       );
     },
@@ -1909,6 +2345,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     endActiveCall,
     requestUpiPayout,
     adminUpdatePricing,
+    adminSaveCountryPricing,
     adminUpdateHostStatus,
     adminResolvePayout,
     adminResolvePaymentRequest,

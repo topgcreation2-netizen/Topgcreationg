@@ -26,8 +26,10 @@ function formatTimer(totalSeconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+const DEFAULT_ZEGO_APP_ID = 1637421633;
+
 function isValidZegoCredentials(appId: number, serverSecret: string): boolean {
-  // Real ZEGOCLOUD AppIDs are 9–10 digit unsigned 32-bit integers (e.g., 1484647939)
+  // Real ZEGOCLOUD AppIDs are 9–10 digit unsigned 32-bit integers (e.g., 1637421633)
   // and ServerSecrets are exact 32-character hexadecimal strings.
   const validAppId =
     Number.isInteger(appId) && appId >= 100_000_000 && appId <= 4_294_967_295;
@@ -53,6 +55,7 @@ export const LiveCallModal: React.FC<LiveCallModalProps> = ({ onInsufficientDiam
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [cameraOn, setCameraOn] = useState(true);
   const [zegoConnected, setZegoConnected] = useState(false);
+  const [callConnected, setCallConnected] = useState(false);
   const [cameraStatus, setCameraStatus] = useState<'idle' | 'live' | 'fallback'>('idle');
 
   const zegoContainerRef = useRef<HTMLDivElement | null>(null);
@@ -70,6 +73,8 @@ export const LiveCallModal: React.FC<LiveCallModalProps> = ({ onInsufficientDiam
     setCameraOn(activeCall.callType === 'video');
     setMicMuted(false);
     setSpeakerMuted(false);
+    setZegoConnected(false);
+    setCallConnected(false);
   }, [activeCall?.callId, activeCall?.callType]);
 
   // ZEGOCLOUD Prebuilt SDK integration when valid production credentials are configured in env,
@@ -77,7 +82,11 @@ export const LiveCallModal: React.FC<LiveCallModalProps> = ({ onInsufficientDiam
   useEffect(() => {
     if (!activeCall || !currentUser) return;
 
-    const appIdEnv = Number(import.meta.env.VITE_ZEGO_APP_ID || 0);
+    const rawAppIdEnv = Number(import.meta.env.VITE_ZEGO_APP_ID || 0);
+    const appIdEnv =
+      Number.isInteger(rawAppIdEnv) && rawAppIdEnv >= 100_000_000 && rawAppIdEnv <= 4_294_967_295
+        ? rawAppIdEnv
+        : DEFAULT_ZEGO_APP_ID;
     const serverSecretEnv = String(import.meta.env.VITE_ZEGO_SERVER_SECRET || '').trim();
     let zegoInstance: { destroy?: () => void } | null = null;
     let joinTimeoutId: number | null = null;
@@ -87,6 +96,7 @@ export const LiveCallModal: React.FC<LiveCallModalProps> = ({ onInsufficientDiam
     async function startLocalPreviewFallback() {
       if (cancelled) return;
       setZegoConnected(false);
+      setCallConnected(true);
       if (activeCall!.callType === 'video' && navigator.mediaDevices?.getUserMedia) {
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
@@ -144,6 +154,8 @@ export const LiveCallModal: React.FC<LiveCallModalProps> = ({ onInsufficientDiam
               mode: ZegoUIKitPrebuilt.OneONoneCall,
             },
             showPreJoinView: false,
+            showLeavingView: false,
+            showUserList: false,
             turnOnCameraWhenJoining: activeCall!.callType === 'video',
             turnOnMicrophoneWhenJoining: true,
             onJoinRoom: () => {
@@ -154,6 +166,7 @@ export const LiveCallModal: React.FC<LiveCallModalProps> = ({ onInsufficientDiam
               }
               if (!cancelled) {
                 setZegoConnected(true);
+                setCallConnected(true);
               }
             },
             onLeaveRoom: () => {
@@ -201,9 +214,9 @@ export const LiveCallModal: React.FC<LiveCallModalProps> = ({ onInsufficientDiam
     });
   }, [cameraOn]);
 
-  // Live 00:00 timer
+  // Live 00:00 timer — starts as soon as call connects
   useEffect(() => {
-    if (!activeCall) return;
+    if (!activeCall || !callConnected) return;
     const timer = window.setInterval(() => {
       setElapsedSeconds((prev) => {
         const next = prev + 1;
@@ -212,11 +225,12 @@ export const LiveCallModal: React.FC<LiveCallModalProps> = ({ onInsufficientDiam
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [activeCall?.callId]);
+  }, [activeCall?.callId, callConnected]);
 
   // Live Per-Minute Diamond Deduction Engine (60s standard, or 5s when Fast Demo is ON)
+  // Skipped completely for Female Hosts (100% Free Access)
   useEffect(() => {
-    if (!activeCall) return;
+    if (!activeCall || !callConnected || !currentUser || currentUser.gender === 'Female') return;
     const intervalMs = fastDemoMode ? 5000 : 60000;
     const billingTimer = window.setInterval(() => {
       if (endingRef.current) return;
@@ -231,10 +245,11 @@ export const LiveCallModal: React.FC<LiveCallModalProps> = ({ onInsufficientDiam
     }, intervalMs);
 
     return () => window.clearInterval(billingTimer);
-  }, [activeCall?.callId, fastDemoMode, recordCallMinuteTick, endActiveCall, showToast, onInsufficientDiamonds]);
+  }, [activeCall?.callId, callConnected, currentUser?.gender, fastDemoMode, recordCallMinuteTick, endActiveCall, showToast, onInsufficientDiamonds]);
 
   if (!activeCall || !currentUser) return null;
 
+  const isHost = currentUser.gender === 'Female';
   const econ = calculateMinuteEconomics(currentUser.countryCode, pricing);
   const friendStatus = getFriendStatusWith(activeCall.host.uid);
   const billingIntervalSec = fastDemoMode ? 5 : 60;
@@ -277,14 +292,21 @@ export const LiveCallModal: React.FC<LiveCallModalProps> = ({ onInsufficientDiam
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="px-3 py-1.5 rounded-xl bg-[#F4F6F9] border border-[#E5E7EB] inline-flex items-center gap-1.5">
-            <DiamondIcon size={15} />
-            <span className="text-sm font-bold text-[#111827] font-mono-tabular">
-              {currentUser.diamondBalance}
-            </span>
+        {!isHost && (
+          <div className="flex items-center gap-2 shrink-0">
+            {!currentUser.freeMinutesUsed && currentUser.diamondBalance > 0 && (
+              <span className="hidden sm:inline-flex px-2.5 py-1 rounded-md bg-[#F0FDF4] border border-[#BBF7D0] text-[11px] font-semibold text-[#15803D] whitespace-nowrap">
+                4 Mins Free Trial Active
+              </span>
+            )}
+            <div className="px-3 py-1.5 rounded-xl bg-[#F4F6F9] border border-[#E5E7EB] inline-flex items-center gap-1.5">
+              <DiamondIcon size={15} />
+              <span className="text-sm font-bold text-[#111827] font-mono-tabular">
+                {currentUser.diamondBalance}
+              </span>
+            </div>
           </div>
-        </div>
+        )}
       </header>
 
       {/* Main Call Stage */}
@@ -299,34 +321,47 @@ export const LiveCallModal: React.FC<LiveCallModalProps> = ({ onInsufficientDiam
               </span>
             </div>
             <div className="h-8 w-px bg-[#E5E7EB]" />
-            <div>
-              <span className="block text-[11px] font-medium text-[#6B7280]">Session Billed</span>
-              <span className="text-sm font-bold text-[#111827] inline-flex items-center gap-1 font-mono-tabular">
-                {activeCall.diamondsUsed} <DiamondIcon size={14} /> · Host +{formatInr(activeCall.hostEarnedInr)}
-              </span>
-            </div>
-            <div className="h-8 w-px bg-[#E5E7EB] hidden sm:block" />
-            <div className="hidden sm:block">
-              <span className="block text-[11px] font-medium text-[#6B7280]">Next Deduction</span>
-              <span className="text-sm font-semibold text-[#1A73E8] font-mono-tabular">
-                1 Diamond in {secondsUntilNextTick}s ({formatInr(econ.hostEarnedInr)} host)
-              </span>
-            </div>
+            {isHost ? (
+              <div>
+                <span className="block text-[11px] font-medium text-[#6B7280]">Host Calling</span>
+                <span className="text-sm font-bold text-[#15803D]">
+                  Free · No Diamonds Deducted
+                </span>
+              </div>
+            ) : (
+              <>
+                <div>
+                  <span className="block text-[11px] font-medium text-[#6B7280]">Session Billed</span>
+                  <span className="text-sm font-bold text-[#111827] inline-flex items-center gap-1 font-mono-tabular">
+                    {activeCall.diamondsUsed} <DiamondIcon size={14} /> · Host +{formatInr(activeCall.hostEarnedInr)}
+                  </span>
+                </div>
+                <div className="h-8 w-px bg-[#E5E7EB] hidden sm:block" />
+                <div className="hidden sm:block">
+                  <span className="block text-[11px] font-medium text-[#6B7280]">Next Deduction</span>
+                  <span className="text-sm font-semibold text-[#1A73E8] font-mono-tabular">
+                    1 Diamond in {secondsUntilNextTick}s ({formatInr(econ.hostEarnedInr)} host)
+                  </span>
+                </div>
+              </>
+            )}
           </div>
 
-          {/* 5-sec Fast Demo Toggle for Live Testing */}
-          <button
-            type="button"
-            onClick={() => setFastDemoMode((v) => !v)}
-            className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-              fastDemoMode
-                ? 'border-[#1A73E8] bg-[#E8F0FE] text-[#1A73E8]'
-                : 'border-[#E5E7EB] bg-[#F4F6F9] text-[#374151] hover:bg-[#E5E7EB]/70'
-            }`}
-          >
-            <Zap className="w-3.5 h-3.5" />
-            <span>{fastDemoMode ? '5-sec Fast Demo: ON' : 'Enable 5-sec Fast Demo'}</span>
-          </button>
+          {/* 5-sec Fast Demo Toggle for Live Testing (Caller Billing Only) */}
+          {!isHost && (
+            <button
+              type="button"
+              onClick={() => setFastDemoMode((v) => !v)}
+              className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                fastDemoMode
+                  ? 'border-[#1A73E8] bg-[#E8F0FE] text-[#1A73E8]'
+                  : 'border-[#E5E7EB] bg-[#F4F6F9] text-[#374151] hover:bg-[#E5E7EB]/70'
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>{fastDemoMode ? '5-sec Fast Demo: ON' : 'Enable 5-sec Fast Demo'}</span>
+            </button>
+          )}
         </div>
 
         {/* ZEGOCLOUD Container OR Clean Native Light Fallback Stage */}
@@ -356,7 +391,9 @@ export const LiveCallModal: React.FC<LiveCallModalProps> = ({ onInsufficientDiam
                   </span>
                 </p>
                 <p className="mt-1 text-xs text-[#15803D] font-semibold">
-                  Connected via TopG {activeCall.callType === 'video' ? 'HD Video' : 'Crystal Voice'}
+                  {callConnected
+                    ? `Connected via TopG ${activeCall.callType === 'video' ? 'HD Video' : 'Crystal Voice'}`
+                    : 'Connecting instantly...'}
                 </p>
               </div>
 

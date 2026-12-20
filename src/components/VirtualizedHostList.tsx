@@ -23,6 +23,7 @@ const ROW_HEIGHT = 152; // Fixed height for smooth O(1) virtual windowing in lis
 
 export const VirtualizedHostList: React.FC<VirtualizedHostListProps> = ({ onCallHost }) => {
   const { hosts, currentUser, getFriendStatusWith, sendFriendRequest } = useTopG();
+  const isHost = currentUser?.gender === 'Female';
   const [searchQuery, setSearchQuery] = useState('');
   const [onlineOnly, setOnlineOnly] = useState(true);
   const [viewMode, setViewMode] = useState<'paginated' | 'virtual'>('paginated');
@@ -149,9 +150,11 @@ export const VirtualizedHostList: React.FC<VirtualizedHostListProps> = ({ onCall
           >
             <Phone className="w-4 h-4 text-[#1A73E8] shrink-0" />
             <span className="text-xs font-semibold">Voice</span>
-            <span className="text-[11px] font-medium text-[#4B5563] inline-flex items-center gap-0.5 tabular-nums">
-              1 <DiamondIcon size={12} />/m
-            </span>
+            {!isHost && (
+              <span className="text-[11px] font-medium text-[#4B5563] inline-flex items-center gap-0.5 tabular-nums">
+                1 <DiamondIcon size={12} />/m
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -160,9 +163,11 @@ export const VirtualizedHostList: React.FC<VirtualizedHostListProps> = ({ onCall
           >
             <Video className="w-4 h-4 shrink-0" />
             <span className="text-xs font-semibold">Video</span>
-            <span className="text-[11px] font-medium text-white/90 inline-flex items-center gap-0.5 tabular-nums">
-              1 <DiamondIcon size={12} />/m
-            </span>
+            {!isHost && (
+              <span className="text-[11px] font-medium text-white/90 inline-flex items-center gap-0.5 tabular-nums">
+                1 <DiamondIcon size={12} />/m
+              </span>
+            )}
           </button>
         </div>
       </article>
@@ -175,9 +180,22 @@ export const VirtualizedHostList: React.FC<VirtualizedHostListProps> = ({ onCall
       <div className="bg-white border border-[#E5E7EB] rounded-2xl p-4 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-[#111827]">Explore Hosts</h2>
+            <div className="flex items-center flex-wrap gap-2">
+              <h2 className="text-base font-bold text-[#111827]">Explore Hosts</h2>
+              {currentUser && !isHost && !currentUser.freeMinutesUsed && currentUser.diamondBalance > 0 && (
+                <span className="px-2 py-0.5 rounded-md bg-[#F0FDF4] border border-[#BBF7D0] text-[11px] font-semibold text-[#15803D] whitespace-nowrap">
+                  4 Mins Free Trial Active
+                </span>
+              )}
+              {currentUser && !isHost && currentUser.diamondBalance === 0 && (
+                <span className="px-2 py-0.5 rounded-md bg-[#FEF7E0] border border-[#FDE68A] text-[11px] font-semibold text-[#B45309] whitespace-nowrap">
+                  Free Trial Used · Recharge to Call
+                </span>
+              )}
+            </div>
             <p className="text-xs text-[#4B5563] tabular-nums">
-              {onlineTotalCount.toLocaleString('en-IN')} online · {hosts.length.toLocaleString('en-IN')} registered · 1 Diamond/min
+              {onlineTotalCount.toLocaleString('en-IN')} online · {hosts.length.toLocaleString('en-IN')} registered
+              {isHost ? ' · Free Host Access' : ' · 1 Diamond/min'}
             </p>
           </div>
 
