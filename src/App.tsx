@@ -8,17 +8,21 @@ import {
   Compass,
   Plus,
   ShieldCheck,
+  Sparkles,
   User,
   Users,
   Wallet,
 } from 'lucide-react';
+import { AllGirlsTab } from './components/AllGirlsTab';
 import { AuthScreen } from './components/AuthScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FriendsTab } from './components/FriendsTab';
+import { HostAlertBanner } from './components/HostAlertBanner';
 import { HostDashboard } from './components/HostDashboard';
 import { LiveCallModal } from './components/LiveCallModal';
 import { ProfileSetupModal } from './components/ProfileSetupModal';
 import { ProfileTab } from './components/ProfileTab';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { RechargeModal } from './components/RechargeModal';
 import { SuperAdminPanel } from './components/SuperAdminPanel';
 import { DiamondIcon, TopGLogo } from './components/TopGLogo';
@@ -26,7 +30,7 @@ import { VirtualizedHostList } from './components/VirtualizedHostList';
 import { isSuperAdminAccount, TopGProvider, useTopG } from './store/topgStore';
 import type { CallType, HostDirectoryItem } from './types';
 
-type NavTab = 'explore' | 'friends' | 'host' | 'admin' | 'profile';
+type NavTab = 'explore' | 'all_girls' | 'friends' | 'host' | 'admin' | 'profile';
 
 const TopGWorkspace: React.FC = () => {
   const {
@@ -63,6 +67,7 @@ const TopGWorkspace: React.FC = () => {
     return (
       <>
         <AuthScreen />
+        <OfflineIndicator />
         {toastMessage && (
           <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-[#111827] text-white text-xs font-medium shadow-md">
             {toastMessage}
@@ -78,7 +83,7 @@ const TopGWorkspace: React.FC = () => {
       if (res.reason === 'insufficient_diamonds' && !isHost) {
         setRechargeReason(
           currentUser.freeMinutesUsed
-            ? 'Your 4-minute free trial has ended. Recharge Diamonds via the Diamond Store to continue calling.'
+            ? 'Your 5-minute free trial has ended. Recharge Diamonds via the Diamond Store to continue calling.'
             : `You need at least 1 Diamond to start a ${callType} call with ${host.name}. Recharge now to continue.`
         );
         setRechargeOpen(true);
@@ -92,6 +97,7 @@ const TopGWorkspace: React.FC = () => {
 
   const navItems: { id: NavTab; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: 'explore', label: 'Explore', icon: <Compass className="w-5 h-5" /> },
+    { id: 'all_girls', label: 'All Girls', icon: <Sparkles className="w-5 h-5" /> },
     {
       id: 'friends',
       label: 'Friends',
@@ -158,9 +164,10 @@ const TopGWorkspace: React.FC = () => {
             })}
           </nav>
 
-          {/* Zone 3: Diamond Balance Pill (Hidden completely for Female Hosts — 100% Free Access) */}
-          {!isHost && (
-            <div className="flex items-center gap-2 shrink-0">
+          {/* Zone 3: App Install Button & Diamond Balance Pill (Diamond pill hidden for Female Hosts) */}
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton />
+            {!isHost && (
               <button
                 type="button"
                 onClick={() => {
@@ -178,14 +185,16 @@ const TopGWorkspace: React.FC = () => {
                   <Plus className="w-3.5 h-3.5" />
                 </span>
               </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </header>
 
       {/* Main Content Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-6 pt-4 space-y-5">
+        <HostAlertBanner onOpenFriends={() => setActiveTab('friends')} />
         {activeTab === 'explore' && <VirtualizedHostList onCallHost={handleCallHost} />}
+        {activeTab === 'all_girls' && <AllGirlsTab />}
         {activeTab === 'friends' && <FriendsTab onCallHost={handleCallHost} />}
         {activeTab === 'host' && isHost && <HostDashboard />}
         {activeTab === 'admin' && isAdmin && <SuperAdminPanel />}
@@ -255,6 +264,8 @@ const TopGWorkspace: React.FC = () => {
           setRechargeOpen(true);
         }}
       />
+
+      <OfflineIndicator />
 
       {/* Crisp Notification Toast */}
       {toastMessage && (

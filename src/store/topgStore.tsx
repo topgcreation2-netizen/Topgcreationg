@@ -19,6 +19,7 @@ import { auth, db, googleProvider, handleFirestoreError } from '../firebase';
 import {
   OperationType,
   type ActiveCallSession,
+  type CallAlertRecord,
   type CallRecord,
   type CallType,
   type CountryCode,
@@ -41,6 +42,12 @@ import {
   getCountryPackPrice,
   getCountryPackSize,
 } from '../utils/pricing';
+import {
+  playCallAlertSound,
+  requestBrowserNotificationPermission,
+  showHostSystemNotification,
+  triggerDeviceVibration,
+} from '../utils/notifications';
 import { extractTimestampIso } from '../utils/time';
 
 export const SUPER_ADMIN_MOBILE = '8709913752';
@@ -107,7 +114,11 @@ function loadLocalState(): StoredLocalState {
         payouts: parsed.payouts ?? [],
         paymentRequests: parsed.paymentRequests ?? [],
         ledger: parsed.ledger ?? [],
-        pricing: parsed.pricing ?? DEFAULT_PRICING,
+        pricing: {
+          ...DEFAULT_PRICING,
+          ...(parsed.pricing ?? {}),
+          videoCallingEnabled: Boolean(parsed.pricing?.videoCallingEnabled ?? false),
+        },
       };
     }
   } catch {
@@ -143,6 +154,9 @@ interface TopGContextValue {
   ledger: LedgerRecord[];
   pricing: PricingConfig;
   activeCall: ActiveCallSession | null;
+  callAlerts: CallAlertRecord[];
+  incomingCallAlert: CallAlertRecord | null;
+  notificationPermission: NotificationPermission | 'unsupported';
   toastMessage: string | null;
   clearToast: () => void;
   showToast: (msg: string) => void;
@@ -171,6 +185,14 @@ interface TopGContextValue {
   sendFriendRequest: (host: HostDirectoryItem) => Promise<void>;
   respondFriendRequest: (requestId: string, decision: 'accepted' | 'rejected') => Promise<void>;
 
+  // Live Call Alert & Push Notification actions
+  requestNotificationPermission: () => Promise<NotificationPermission | 'unsupported'>;
+  sendCallAlert: (
+    host: HostDirectoryItem,
+    alertType: 'notification' | 'call'
+  ) => Promise<{ ok: boolean; error?: string }>;
+  dismissIncomingAlert: (alertId: string) => Promise<void>;
+
   // Calling & Live Billing actions
   startCall: (host: HostDirectoryItem, callType: CallType) => { ok: boolean; reason?: 'insufficient_diamonds' | 'banned' };
   recordCallMinuteTick: () => { endedDueToZeroBalance: boolean; remainingDiamonds: number };
@@ -185,6 +207,7 @@ interface TopGContextValue {
 
   // Super-Admin actions (strictly locked to authorized admin mobile)
   adminUpdatePricing: (nextPricing: Omit<PricingConfig, 'updatedAt'>) => Promise<void>;
+  adminSetVideoCalling: (enabled: boolean) => Promise<void>;
   adminSaveCountryPricing: (
     countryCode: CountryCode,
     input: { packSize: number; price: number }
@@ -201,7 +224,17 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [activeCall, setActiveCall] = useState<ActiveCallSession | null>(null);
+  const [callAlerts, setCallAlerts] = useState<CallAlertRecord[]>([]);
+  const [incomingCallAlert, setIncomingCallAlert] = useState<CallAlertRecord | null>(null);
+  const [notificationPermission, setNotificationPermission] = useState<
+    NotificationPermission | 'unsupported'
+  >(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+    return Notification.permission;
+  });
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const seenAlertIdsRef = useRef<Set<string>>(new Set());
+  const alertsInitializedRef = useRef<boolean>(false);
 
   // Persist real user state cleanly
   useEffect(() => {
@@ -245,6 +278,19 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     latestFreeUsedRef.current = currentUser?.freeMinutesUsed ?? false;
   }, [currentUser?.uid, currentUser?.diamondBalance, currentUser?.freeMinutesUsed]);
 
+  const requestNotificationPermission = useCallback(async () => {
+    const res = await requestBrowserNotificationPermission();
+    setNotificationPermission(res);
+    return res;
+  }, []);
+
+  // Automatically request browser notification permission when a Female Host logs in
+  useEffect(() => {
+    if (currentUser?.gender === 'Female') {
+      void requestNotificationPermission();
+    }
+  }, [currentUser?.uid, currentUser?.gender, requestNotificationPermission]);
+
   // Live Firestore sync for real users, female hosts, pricing, friend requests, payouts, and ledger
   useEffect(() => {
     if (!authReady || !firebaseUser || !firebaseUser.emailVerified) return;
@@ -274,7 +320,24 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
               philippinesPackSize: Number(
                 data.philippinesPackSize ?? prev.pricing.philippinesPackSize ?? 10
               ),
+              americaPriceUsd: Number(data.americaPriceUsd ?? prev.pricing.americaPriceUsd ?? 0.99),
+              americaPackSize: Number(data.americaPackSize ?? prev.pricing.americaPackSize ?? 10),
+              egyptPriceEgp: Number(data.egyptPriceEgp ?? prev.pricing.egyptPriceEgp ?? 49),
+              egyptPackSize: Number(data.egyptPackSize ?? prev.pricing.egyptPackSize ?? 10),
+              germanyPriceEur: Number(data.germanyPriceEur ?? prev.pricing.germanyPriceEur ?? 0.99),
+              germanyPackSize: Number(data.germanyPackSize ?? prev.pricing.germanyPackSize ?? 10),
+              ukPriceGbp: Number(data.ukPriceGbp ?? prev.pricing.ukPriceGbp ?? 0.79),
+              ukPackSize: Number(data.ukPackSize ?? prev.pricing.ukPackSize ?? 10),
+              francePriceEur: Number(data.francePriceEur ?? prev.pricing.francePriceEur ?? 0.99),
+              francePackSize: Number(data.francePackSize ?? prev.pricing.francePackSize ?? 10),
+              brazilPriceBrl: Number(data.brazilPriceBrl ?? prev.pricing.brazilPriceBrl ?? 4.99),
+              brazilPackSize: Number(data.brazilPackSize ?? prev.pricing.brazilPackSize ?? 10),
+              nigeriaPriceNgn: Number(data.nigeriaPriceNgn ?? prev.pricing.nigeriaPriceNgn ?? 1490),
+              nigeriaPackSize: Number(data.nigeriaPackSize ?? prev.pricing.nigeriaPackSize ?? 10),
+              tanzaniaPriceTzs: Number(data.tanzaniaPriceTzs ?? prev.pricing.tanzaniaPriceTzs ?? 2490),
+              tanzaniaPackSize: Number(data.tanzaniaPackSize ?? prev.pricing.tanzaniaPackSize ?? 10),
               hostRateInrPerMin: Number(data.hostRateInrPerMin ?? 3),
+              videoCallingEnabled: Boolean(data.videoCallingEnabled ?? false),
               updatedAt: new Date().toISOString(),
             },
           }));
@@ -308,6 +371,46 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
               nextPricing.philippinesPricePhp = price;
               if (Number.isFinite(packSize) && packSize >= 1) {
                 nextPricing.philippinesPackSize = Math.round(packSize);
+              }
+            } else if (code === 'US') {
+              nextPricing.americaPriceUsd = price;
+              if (Number.isFinite(packSize) && packSize >= 1) {
+                nextPricing.americaPackSize = Math.round(packSize);
+              }
+            } else if (code === 'EG') {
+              nextPricing.egyptPriceEgp = price;
+              if (Number.isFinite(packSize) && packSize >= 1) {
+                nextPricing.egyptPackSize = Math.round(packSize);
+              }
+            } else if (code === 'DE') {
+              nextPricing.germanyPriceEur = price;
+              if (Number.isFinite(packSize) && packSize >= 1) {
+                nextPricing.germanyPackSize = Math.round(packSize);
+              }
+            } else if (code === 'GB') {
+              nextPricing.ukPriceGbp = price;
+              if (Number.isFinite(packSize) && packSize >= 1) {
+                nextPricing.ukPackSize = Math.round(packSize);
+              }
+            } else if (code === 'FR') {
+              nextPricing.francePriceEur = price;
+              if (Number.isFinite(packSize) && packSize >= 1) {
+                nextPricing.francePackSize = Math.round(packSize);
+              }
+            } else if (code === 'BR') {
+              nextPricing.brazilPriceBrl = price;
+              if (Number.isFinite(packSize) && packSize >= 1) {
+                nextPricing.brazilPackSize = Math.round(packSize);
+              }
+            } else if (code === 'NG') {
+              nextPricing.nigeriaPriceNgn = price;
+              if (Number.isFinite(packSize) && packSize >= 1) {
+                nextPricing.nigeriaPackSize = Math.round(packSize);
+              }
+            } else if (code === 'TZ') {
+              nextPricing.tanzaniaPriceTzs = price;
+              if (Number.isFinite(packSize) && packSize >= 1) {
+                nextPricing.tanzaniaPackSize = Math.round(packSize);
               }
             } else if (code === 'IN') {
               nextPricing.indiaPriceInr = price;
@@ -343,7 +446,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
           collection(db, 'publicProfiles'),
           where('role', '==', 'host'),
           where('isBanned', '==', false),
-          limit(50)
+          limit(200)
         );
     const unsubHosts = onSnapshot(
       hostsQuery,
@@ -602,6 +705,74 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     );
 
+    // Live Call & Push Notification Alerts received by this Female Host
+    alertsInitializedRef.current = false;
+    seenAlertIdsRef.current = new Set();
+    const myAlertsQuery = query(
+      collection(db, 'callAlerts'),
+      where('hostUid', '==', uid),
+      limit(30)
+    );
+    const unsubAlerts = onSnapshot(
+      myAlertsQuery,
+      (snap) => {
+        const remoteAlerts: CallAlertRecord[] = snap.docs
+          .map((d) => {
+            const v = d.data();
+            return {
+              id: d.id,
+              callerUid: String(v.callerUid ?? ''),
+              callerName: String(v.callerName ?? 'TopG Member'),
+              callerGender: (v.callerGender as Gender) ?? 'Male',
+              hostUid: String(v.hostUid ?? uid),
+              hostName: String(v.hostName ?? 'Host'),
+              hostSpecialId: String(v.hostSpecialId ?? ''),
+              alertType: (v.alertType === 'call' ? 'call' : 'notification') as
+                | 'notification'
+                | 'call',
+              message: String(v.message ?? 'wants to connect with you on TopG.'),
+              seen: Boolean(v.seen),
+              createdAt: extractTimestampIso(v.createdAt),
+              updatedAt: extractTimestampIso(v.updatedAt),
+            };
+          })
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+        setCallAlerts(remoteAlerts);
+
+        const unseen = remoteAlerts.filter((a) => !a.seen);
+        if (!alertsInitializedRef.current) {
+          alertsInitializedRef.current = true;
+          remoteAlerts.forEach((a) => seenAlertIdsRef.current.add(a.id));
+          if (unseen.length > 0) {
+            setIncomingCallAlert(unseen[0]);
+          }
+          return;
+        }
+
+        const freshUnseen = unseen.filter((a) => !seenAlertIdsRef.current.has(a.id));
+        if (freshUnseen.length > 0) {
+          const newest = freshUnseen[0];
+          freshUnseen.forEach((a) => seenAlertIdsRef.current.add(a.id));
+          setIncomingCallAlert(newest);
+          playCallAlertSound();
+          triggerDeviceVibration();
+          const title =
+            newest.alertType === 'call'
+              ? `Incoming Call Alert · ${newest.callerName}`
+              : `Notification from ${newest.callerName}`;
+          void showHostSystemNotification(title, newest.message, newest.id);
+        } else if (unseen.length === 0) {
+          setIncomingCallAlert(null);
+        }
+      },
+      (error) => {
+        if (!String(error).includes('permission-denied')) {
+          console.warn('callAlerts listener note:', error);
+        }
+      }
+    );
+
     return () => {
       unsubPricing();
       unsubCountryPricing();
@@ -611,6 +782,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       unsubPrivate();
       unsubMyHostPayouts();
       unsubMyHostCalls();
+      unsubAlerts();
     };
   }, [authReady, firebaseUser]);
 
@@ -944,7 +1116,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         languages: 'Hindi, English',
         countryCode,
         country: countryCode,
-        diamondBalance: 4,
+        diamondBalance: 5,
         freeMinutesUsed: false,
         earningsInr: 0,
         upiId: '',
@@ -965,7 +1137,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       showToast(
         isAdmin
           ? 'Signed in to Admin Console.'
-          : 'Account created! 4 Free Diamonds (4 mins trial) added.'
+          : 'Account created! 5 Free Diamonds (5 mins trial) added.'
       );
       return { ok: true };
     },
@@ -1017,7 +1189,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         languages: 'Hindi, English',
         countryCode,
         country: countryCode,
-        diamondBalance: 4,
+        diamondBalance: 5,
         freeMinutesUsed: false,
         earningsInr: 0,
         upiId: '',
@@ -1034,7 +1206,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         accounts: { ...prev.accounts, [uid]: guestAccount },
         currentUid: uid,
       }));
-      showToast(`Entered as ${guestId}. 4 Free Diamonds (4 mins trial) added.`);
+      showToast(`Entered as ${guestId}. 5 Free Diamonds (5 mins trial) added.`);
     },
     [showToast]
   );
@@ -1083,7 +1255,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         languages: String(existingPublic?.languages ?? 'Hindi, English'),
         countryCode: lockedCountry,
         country: lockedCountry,
-        diamondBalance: isNewPrivate ? 4 : Number(existingPrivate?.diamondBalance ?? 0),
+        diamondBalance: isNewPrivate ? 5 : Number(existingPrivate?.diamondBalance ?? 0),
         freeMinutesUsed: isNewPrivate
           ? false
           : Boolean(existingPrivate?.freeMinutesUsed ?? Number(existingPrivate?.diamondBalance ?? 0) <= 0),
@@ -1132,7 +1304,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
       showToast(
         isNewPrivate
-          ? 'Connected! 4 Free Diamonds (4 mins trial) added.'
+          ? 'Connected! 5 Free Diamonds (5 mins trial) added.'
           : 'Connected with Firebase Cloud Sync.'
       );
       return { ok: true };
@@ -1645,6 +1817,99 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   // =========================================================
+  // Host Notification / Call Alert System (Firestore + Push)
+  // =========================================================
+  const sendCallAlert = useCallback(
+    async (
+      host: HostDirectoryItem,
+      alertType: 'notification' | 'call'
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (!currentUser) {
+        return { ok: false, error: 'Please sign in first.' };
+      }
+      if (host.uid === currentUser.uid) {
+        return { ok: false, error: 'Cannot send an alert to yourself.' };
+      }
+      if (host.isBanned) {
+        return { ok: false, error: 'This Host is currently unavailable.' };
+      }
+
+      const callerName = (currentUser.name || currentUser.guestId || 'TopG Member').slice(0, 60);
+      const alertId = `alert_${Date.now().toString(36)}_${Math.floor(Math.random() * 9999)}`;
+      const message = (
+        alertType === 'call'
+          ? `${callerName} is requesting a live call with you on TopG.`
+          : `${callerName} sent you a notification to come online on TopG.`
+      ).slice(0, 160);
+      const nowIso = new Date().toISOString();
+
+      const record: CallAlertRecord = {
+        id: alertId,
+        callerUid: currentUser.uid,
+        callerName,
+        callerGender: currentUser.gender,
+        hostUid: host.uid,
+        hostName: host.name.slice(0, 60),
+        hostSpecialId: host.specialId || '',
+        alertType,
+        message,
+        seen: false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      setCallAlerts((prev) => [record, ...prev]);
+
+      if (auth.currentUser && auth.currentUser.uid === currentUser.uid && auth.currentUser.emailVerified) {
+        try {
+          await setDoc(doc(db, 'callAlerts', alertId), {
+            callerUid: record.callerUid,
+            callerName: record.callerName,
+            callerGender: record.callerGender,
+            hostUid: record.hostUid,
+            hostName: record.hostName,
+            hostSpecialId: record.hostSpecialId,
+            alertType: record.alertType,
+            message: record.message,
+            seen: false,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.CREATE, `callAlerts/${alertId}`);
+          return { ok: false, error: 'Could not deliver alert right now. Please try again.' };
+        }
+      }
+
+      showToast(
+        alertType === 'call'
+          ? `Call alert sent to ${host.name}.`
+          : `Notification sent to ${host.name}.`
+      );
+      return { ok: true };
+    },
+    [currentUser, showToast]
+  );
+
+  const dismissIncomingAlert = useCallback(async (alertId: string) => {
+    setCallAlerts((prev) => prev.map((a) => (a.id === alertId ? { ...a, seen: true } : a)));
+    setIncomingCallAlert((curr) => (curr?.id === alertId ? null : curr));
+
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      try {
+        await updateDoc(doc(db, 'callAlerts', alertId), {
+          seen: true,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        if (!String(error).includes('not-found') && !String(error).includes('permission-denied')) {
+          console.warn('callAlert dismiss note:', error);
+        }
+      }
+    }
+  }, []);
+
+  // =========================================================
   // Live Voice & Video Calling + Per-Minute Diamond Engine
   // =========================================================
   const startCall = useCallback(
@@ -1658,12 +1923,13 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const callId = `call_${Date.now().toString(36)}_${Math.floor(Math.random() * 999)}`;
       const roomId = `topg_${(host.specialId || 'HOST').replace(/[^a-zA-Z0-9]/g, '')}_${Math.floor(100000 + Math.random() * 900000)}`;
+      const effectiveCallType: CallType = state.pricing.videoCallingEnabled ? callType : 'voice';
 
       setActiveCall({
         callId,
         roomId,
         host,
-        callType,
+        callType: effectiveCallType,
         startedAt: Date.now(),
         diamondsUsed: 0,
         hostEarnedInr: 0,
@@ -1678,7 +1944,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
           hostUid: host.uid,
           hostName: host.name.slice(0, 60),
           hostSpecialId: host.specialId,
-          callType,
+          callType: effectiveCallType,
           countryCode: currentUser.countryCode,
           durationSeconds: 0,
           diamondsDeducted: 0,
@@ -1694,7 +1960,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       return { ok: true };
     },
-    [currentUser]
+    [currentUser, state.pricing.videoCallingEnabled]
   );
 
   const recordCallMinuteTick = useCallback((): { endedDueToZeroBalance: boolean; remainingDiamonds: number } => {
@@ -2009,12 +2275,87 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         1,
         Math.round(Number(nextPricing.philippinesPackSize ?? state.pricing.philippinesPackSize ?? 10))
       );
+      const normalizedUsPrice = Number(
+        nextPricing.americaPriceUsd ?? state.pricing.americaPriceUsd ?? 0.99
+      );
+      const normalizedUsPack = Math.max(
+        1,
+        Math.round(Number(nextPricing.americaPackSize ?? state.pricing.americaPackSize ?? 10))
+      );
+      const normalizedEgPrice = Number(
+        nextPricing.egyptPriceEgp ?? state.pricing.egyptPriceEgp ?? 49
+      );
+      const normalizedEgPack = Math.max(
+        1,
+        Math.round(Number(nextPricing.egyptPackSize ?? state.pricing.egyptPackSize ?? 10))
+      );
+      const normalizedDePrice = Number(
+        nextPricing.germanyPriceEur ?? state.pricing.germanyPriceEur ?? 0.99
+      );
+      const normalizedDePack = Math.max(
+        1,
+        Math.round(Number(nextPricing.germanyPackSize ?? state.pricing.germanyPackSize ?? 10))
+      );
+      const normalizedGbPrice = Number(
+        nextPricing.ukPriceGbp ?? state.pricing.ukPriceGbp ?? 0.79
+      );
+      const normalizedGbPack = Math.max(
+        1,
+        Math.round(Number(nextPricing.ukPackSize ?? state.pricing.ukPackSize ?? 10))
+      );
+      const normalizedFrPrice = Number(
+        nextPricing.francePriceEur ?? state.pricing.francePriceEur ?? 0.99
+      );
+      const normalizedFrPack = Math.max(
+        1,
+        Math.round(Number(nextPricing.francePackSize ?? state.pricing.francePackSize ?? 10))
+      );
+      const normalizedBrPrice = Number(
+        nextPricing.brazilPriceBrl ?? state.pricing.brazilPriceBrl ?? 4.99
+      );
+      const normalizedBrPack = Math.max(
+        1,
+        Math.round(Number(nextPricing.brazilPackSize ?? state.pricing.brazilPackSize ?? 10))
+      );
+      const normalizedNgPrice = Number(
+        nextPricing.nigeriaPriceNgn ?? state.pricing.nigeriaPriceNgn ?? 1490
+      );
+      const normalizedNgPack = Math.max(
+        1,
+        Math.round(Number(nextPricing.nigeriaPackSize ?? state.pricing.nigeriaPackSize ?? 10))
+      );
+      const normalizedTzPrice = Number(
+        nextPricing.tanzaniaPriceTzs ?? state.pricing.tanzaniaPriceTzs ?? 2490
+      );
+      const normalizedTzPack = Math.max(
+        1,
+        Math.round(Number(nextPricing.tanzaniaPackSize ?? state.pricing.tanzaniaPackSize ?? 10))
+      );
       const payload = {
         ...nextPricing,
         canadaPriceCad: normalizedCanadaPrice,
         canadaPackSize: normalizedCanadaPack,
         philippinesPricePhp: normalizedPhPrice,
         philippinesPackSize: normalizedPhPack,
+        americaPriceUsd: normalizedUsPrice,
+        americaPackSize: normalizedUsPack,
+        egyptPriceEgp: normalizedEgPrice,
+        egyptPackSize: normalizedEgPack,
+        germanyPriceEur: normalizedDePrice,
+        germanyPackSize: normalizedDePack,
+        ukPriceGbp: normalizedGbPrice,
+        ukPackSize: normalizedGbPack,
+        francePriceEur: normalizedFrPrice,
+        francePackSize: normalizedFrPack,
+        brazilPriceBrl: normalizedBrPrice,
+        brazilPackSize: normalizedBrPack,
+        nigeriaPriceNgn: normalizedNgPrice,
+        nigeriaPackSize: normalizedNgPack,
+        tanzaniaPriceTzs: normalizedTzPrice,
+        tanzaniaPackSize: normalizedTzPack,
+        videoCallingEnabled: Boolean(
+          nextPricing.videoCallingEnabled ?? state.pricing.videoCallingEnabled ?? false
+        ),
       };
       const updated: PricingConfig = {
         ...payload,
@@ -2043,6 +2384,62 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
               price: normalizedPhPrice,
               updatedAt: serverTimestamp(),
             }),
+            setDoc(doc(db, 'country_pricing', 'US'), {
+              countryCode: 'US',
+              currency: 'USD',
+              packSize: normalizedUsPack,
+              price: normalizedUsPrice,
+              updatedAt: serverTimestamp(),
+            }),
+            setDoc(doc(db, 'country_pricing', 'EG'), {
+              countryCode: 'EG',
+              currency: 'EGP',
+              packSize: normalizedEgPack,
+              price: normalizedEgPrice,
+              updatedAt: serverTimestamp(),
+            }),
+            setDoc(doc(db, 'country_pricing', 'DE'), {
+              countryCode: 'DE',
+              currency: 'EUR',
+              packSize: normalizedDePack,
+              price: normalizedDePrice,
+              updatedAt: serverTimestamp(),
+            }),
+            setDoc(doc(db, 'country_pricing', 'GB'), {
+              countryCode: 'GB',
+              currency: 'GBP',
+              packSize: normalizedGbPack,
+              price: normalizedGbPrice,
+              updatedAt: serverTimestamp(),
+            }),
+            setDoc(doc(db, 'country_pricing', 'FR'), {
+              countryCode: 'FR',
+              currency: 'EUR',
+              packSize: normalizedFrPack,
+              price: normalizedFrPrice,
+              updatedAt: serverTimestamp(),
+            }),
+            setDoc(doc(db, 'country_pricing', 'BR'), {
+              countryCode: 'BR',
+              currency: 'BRL',
+              packSize: normalizedBrPack,
+              price: normalizedBrPrice,
+              updatedAt: serverTimestamp(),
+            }),
+            setDoc(doc(db, 'country_pricing', 'NG'), {
+              countryCode: 'NG',
+              currency: 'NGN',
+              packSize: normalizedNgPack,
+              price: normalizedNgPrice,
+              updatedAt: serverTimestamp(),
+            }),
+            setDoc(doc(db, 'country_pricing', 'TZ'), {
+              countryCode: 'TZ',
+              currency: 'TZS',
+              packSize: normalizedTzPack,
+              price: normalizedTzPrice,
+              updatedAt: serverTimestamp(),
+            }),
           ]);
         } catch (error) {
           handleFirestoreError(error, OperationType.WRITE, 'appConfig/pricing');
@@ -2057,8 +2454,88 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       state.pricing.canadaPackSize,
       state.pricing.philippinesPricePhp,
       state.pricing.philippinesPackSize,
+      state.pricing.americaPriceUsd,
+      state.pricing.americaPackSize,
+      state.pricing.egyptPriceEgp,
+      state.pricing.egyptPackSize,
+      state.pricing.germanyPriceEur,
+      state.pricing.germanyPackSize,
+      state.pricing.ukPriceGbp,
+      state.pricing.ukPackSize,
+      state.pricing.francePriceEur,
+      state.pricing.francePackSize,
+      state.pricing.brazilPriceBrl,
+      state.pricing.brazilPackSize,
+      state.pricing.nigeriaPriceNgn,
+      state.pricing.nigeriaPackSize,
+      state.pricing.tanzaniaPriceTzs,
+      state.pricing.tanzaniaPackSize,
+      state.pricing.videoCallingEnabled,
       showToast,
     ]
+  );
+
+  const adminSetVideoCalling = useCallback(
+    async (enabled: boolean) => {
+      if (!isSuperAdminAccount(currentUser)) return;
+      const nowIso = new Date().toISOString();
+      const payload = {
+        diamondPackSize: Math.max(1, Number(state.pricing.diamondPackSize) || 10),
+        indiaPriceInr: Math.max(1, Number(state.pricing.indiaPriceInr) || 35),
+        saudiPriceSar: Math.max(1, Number(state.pricing.saudiPriceSar) || 3),
+        uaePriceAed: Math.max(1, Number(state.pricing.uaePriceAed) || 3),
+        qatarPriceQar: Math.max(1, Number(state.pricing.qatarPriceQar) || 3),
+        canadaPriceCad: Number(state.pricing.canadaPriceCad ?? 1.49),
+        canadaPackSize: Math.max(1, Math.round(Number(state.pricing.canadaPackSize ?? 10))),
+        philippinesPricePhp: Number(state.pricing.philippinesPricePhp ?? 55),
+        philippinesPackSize: Math.max(1, Math.round(Number(state.pricing.philippinesPackSize ?? 10))),
+        americaPriceUsd: Number(state.pricing.americaPriceUsd ?? 0.99),
+        americaPackSize: Math.max(1, Math.round(Number(state.pricing.americaPackSize ?? 10))),
+        egyptPriceEgp: Number(state.pricing.egyptPriceEgp ?? 49),
+        egyptPackSize: Math.max(1, Math.round(Number(state.pricing.egyptPackSize ?? 10))),
+        germanyPriceEur: Number(state.pricing.germanyPriceEur ?? 0.99),
+        germanyPackSize: Math.max(1, Math.round(Number(state.pricing.germanyPackSize ?? 10))),
+        ukPriceGbp: Number(state.pricing.ukPriceGbp ?? 0.79),
+        ukPackSize: Math.max(1, Math.round(Number(state.pricing.ukPackSize ?? 10))),
+        francePriceEur: Number(state.pricing.francePriceEur ?? 0.99),
+        francePackSize: Math.max(1, Math.round(Number(state.pricing.francePackSize ?? 10))),
+        brazilPriceBrl: Number(state.pricing.brazilPriceBrl ?? 4.99),
+        brazilPackSize: Math.max(1, Math.round(Number(state.pricing.brazilPackSize ?? 10))),
+        nigeriaPriceNgn: Number(state.pricing.nigeriaPriceNgn ?? 1490),
+        nigeriaPackSize: Math.max(1, Math.round(Number(state.pricing.nigeriaPackSize ?? 10))),
+        tanzaniaPriceTzs: Number(state.pricing.tanzaniaPriceTzs ?? 2490),
+        tanzaniaPackSize: Math.max(1, Math.round(Number(state.pricing.tanzaniaPackSize ?? 10))),
+        hostRateInrPerMin: Math.max(0.5, Number(state.pricing.hostRateInrPerMin) || 3),
+        videoCallingEnabled: Boolean(enabled),
+      };
+
+      setState((prev) => ({
+        ...prev,
+        pricing: {
+          ...prev.pricing,
+          ...payload,
+          updatedAt: nowIso,
+        },
+      }));
+
+      if (auth.currentUser && auth.currentUser.emailVerified && auth.currentUser.email === 'a24976150@gmail.com') {
+        try {
+          await setDoc(doc(db, 'appConfig', 'pricing'), {
+            ...payload,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.WRITE, 'appConfig/pricing');
+        }
+      }
+
+      showToast(
+        enabled
+          ? 'Video calling turned ON and is now visible in the app.'
+          : 'Video calling turned OFF and is now hidden in the app.'
+      );
+    },
+    [currentUser, state.pricing, showToast]
   );
 
   const adminSaveCountryPricing = useCallback(
@@ -2080,6 +2557,30 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         } else if (countryCode === 'PH') {
           nextPricing.philippinesPackSize = cleanPack;
           nextPricing.philippinesPricePhp = cleanPrice;
+        } else if (countryCode === 'US') {
+          nextPricing.americaPackSize = cleanPack;
+          nextPricing.americaPriceUsd = cleanPrice;
+        } else if (countryCode === 'EG') {
+          nextPricing.egyptPackSize = cleanPack;
+          nextPricing.egyptPriceEgp = cleanPrice;
+        } else if (countryCode === 'DE') {
+          nextPricing.germanyPackSize = cleanPack;
+          nextPricing.germanyPriceEur = cleanPrice;
+        } else if (countryCode === 'GB') {
+          nextPricing.ukPackSize = cleanPack;
+          nextPricing.ukPriceGbp = cleanPrice;
+        } else if (countryCode === 'FR') {
+          nextPricing.francePackSize = cleanPack;
+          nextPricing.francePriceEur = cleanPrice;
+        } else if (countryCode === 'BR') {
+          nextPricing.brazilPackSize = cleanPack;
+          nextPricing.brazilPriceBrl = cleanPrice;
+        } else if (countryCode === 'NG') {
+          nextPricing.nigeriaPackSize = cleanPack;
+          nextPricing.nigeriaPriceNgn = cleanPrice;
+        } else if (countryCode === 'TZ') {
+          nextPricing.tanzaniaPackSize = cleanPack;
+          nextPricing.tanzaniaPriceTzs = cleanPrice;
         } else if (countryCode === 'IN') {
           nextPricing.indiaPriceInr = cleanPrice;
           nextPricing.diamondPackSize = cleanPack;
@@ -2423,6 +2924,9 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ledger: state.ledger,
     pricing: state.pricing,
     activeCall,
+    callAlerts,
+    incomingCallAlert,
+    notificationPermission,
     toastMessage,
     clearToast,
     showToast,
@@ -2439,11 +2943,15 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     getFriendStatusWith,
     sendFriendRequest,
     respondFriendRequest,
+    requestNotificationPermission,
+    sendCallAlert,
+    dismissIncomingAlert,
     startCall,
     recordCallMinuteTick,
     endActiveCall,
     requestUpiPayout,
     adminUpdatePricing,
+    adminSetVideoCalling,
     adminSaveCountryPricing,
     adminUpdateHostStatus,
     adminResolvePayout,

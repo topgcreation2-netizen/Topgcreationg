@@ -1,0 +1,32 @@
+{
+  "id": "/",
+  "name": "TopG — Voice & Audio Platform",
+  "short_name": "TopG",
+  "description": "Fast, mobile-first 1-on-1 Voice calling and Social Friends platform with real-time Diamond billing and Host dashboards.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#1A73E8",
+  "background_color": "#FFFFFF",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

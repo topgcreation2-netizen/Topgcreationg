@@ -256,7 +256,7 @@ export const RechargeModal: React.FC<RechargeModalProps> = ({
                       {formatLocalPrice(selectedCountry, totalPrice)}
                     </div>
                     <div className="mt-0.5 text-[11px] text-[#6B7280] tabular-nums">
-                      {totalDiamonds} mins voice or video
+                      {totalDiamonds} mins {pricing.videoCallingEnabled ? 'voice or video' : 'voice calling'}
                     </div>
                   </button>
                 );

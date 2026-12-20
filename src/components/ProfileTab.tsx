@@ -15,6 +15,7 @@ import { isSuperAdminAccount, useTopG } from '../store/topgStore';
 import { COUNTRIES, formatInr, formatLocalPrice } from '../utils/pricing';
 import { formatPaymentTimestamp } from '../utils/time';
 import { HostAvatar } from './HostAvatar';
+import { PWAInstallCard } from './PWAInstallButton';
 import { DiamondIcon } from './TopGLogo';
 
 interface ProfileTabProps {
@@ -30,6 +31,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
 }) => {
   const {
     currentUser,
+    pricing,
     cloudSynced,
     callHistory,
     paymentRequests,
@@ -131,7 +133,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                   <span className="text-xs font-medium text-[#6B7280]">Diamond Wallet</span>
                   {freeTrialActive ? (
                     <span className="px-2 py-0.5 rounded-md bg-[#F0FDF4] border border-[#BBF7D0] text-[10px] font-semibold text-[#15803D] whitespace-nowrap">
-                      4 Mins Free Trial Active
+                      5 Mins Free Trial Active
                     </span>
                   ) : currentUser.diamondBalance === 0 ? (
                     <span className="px-2 py-0.5 rounded-md bg-[#FEF7E0] border border-[#FDE68A] text-[10px] font-semibold text-[#B45309] whitespace-nowrap">
@@ -269,6 +271,9 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
         )}
       </section>
 
+      {/* Download / Add to Home Screen App Option */}
+      <PWAInstallCard />
+
       {/* Wallet & UPI Recharge Transaction History (Hidden for Female Hosts) */}
       {!isHost && (
         <section className="bg-white border border-[#E5E7EB] rounded-2xl p-5">
@@ -343,7 +348,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
 
         {myRecentCalls.length === 0 ? (
           <p className="py-6 text-center text-sm text-[#6B7280]">
-            No completed calls yet. Start a Voice or Video call from Explore Hosts.
+            No completed calls yet. Start a {pricing.videoCallingEnabled ? 'Voice or Video' : 'Voice'} call from Explore Hosts.
           </p>
         ) : (
           <div className="divide-y divide-[#F3F4F6] mt-2">

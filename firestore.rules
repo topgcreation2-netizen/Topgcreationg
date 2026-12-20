@@ -46,7 +46,7 @@ service cloud.firestore {
     }
 
     function isValidCountry(code) {
-      return code is string && code in ['IN', 'SA', 'AE', 'QA', 'CA', 'PH'];
+      return code is string && code in ['IN', 'SA', 'AE', 'QA', 'CA', 'PH', 'US', 'EG', 'DE', 'GB', 'FR', 'BR', 'NG', 'TZ'];
     }
 
     // =========================================================
@@ -211,7 +211,7 @@ service cloud.firestore {
       data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 60 &&
       data.userMobile is string && data.userMobile.size() <= 32 &&
       isValidCountry(data.countryCode) &&
-      data.currency is string && data.currency in ['INR', 'SAR', 'AED', 'QAR', 'CAD', 'PHP'] &&
+      data.currency is string && data.currency in ['INR', 'SAR', 'AED', 'QAR', 'CAD', 'PHP', 'USD', 'EGP', 'EUR', 'GBP', 'BRL', 'NGN', 'TZS'] &&
       data.amountLocal is number && data.amountLocal >= 1 && data.amountLocal <= 1000000 &&
       data.amountInr is number && data.amountInr >= 1 && data.amountInr <= 10000000 &&
       data.diamonds is number && data.diamonds >= 1 && data.diamonds <= 1000000 &&
@@ -238,7 +238,15 @@ service cloud.firestore {
         'diamondPackSize', 'indiaPriceInr', 'saudiPriceSar',
         'uaePriceAed', 'qatarPriceQar', 'canadaPriceCad', 'canadaPackSize',
         'philippinesPricePhp', 'philippinesPackSize',
-        'hostRateInrPerMin', 'updatedAt'
+        'americaPriceUsd', 'americaPackSize',
+        'egyptPriceEgp', 'egyptPackSize',
+        'germanyPriceEur', 'germanyPackSize',
+        'ukPriceGbp', 'ukPackSize',
+        'francePriceEur', 'francePackSize',
+        'brazilPriceBrl', 'brazilPackSize',
+        'nigeriaPriceNgn', 'nigeriaPackSize',
+        'tanzaniaPriceTzs', 'tanzaniaPackSize',
+        'hostRateInrPerMin', 'videoCallingEnabled', 'updatedAt'
       ]) &&
       data.diamondPackSize is number && data.diamondPackSize >= 1 && data.diamondPackSize <= 10000 &&
       data.indiaPriceInr is number && data.indiaPriceInr >= 1 && data.indiaPriceInr <= 100000 &&
@@ -249,7 +257,24 @@ service cloud.firestore {
       (!('canadaPackSize' in data) || (data.canadaPackSize is number && data.canadaPackSize >= 1 && data.canadaPackSize <= 10000)) &&
       (!('philippinesPricePhp' in data) || (data.philippinesPricePhp is number && data.philippinesPricePhp >= 0.01 && data.philippinesPricePhp <= 100000)) &&
       (!('philippinesPackSize' in data) || (data.philippinesPackSize is number && data.philippinesPackSize >= 1 && data.philippinesPackSize <= 10000)) &&
+      (!('americaPriceUsd' in data) || (data.americaPriceUsd is number && data.americaPriceUsd >= 0.01 && data.americaPriceUsd <= 10000)) &&
+      (!('americaPackSize' in data) || (data.americaPackSize is number && data.americaPackSize >= 1 && data.americaPackSize <= 10000)) &&
+      (!('egyptPriceEgp' in data) || (data.egyptPriceEgp is number && data.egyptPriceEgp >= 0.01 && data.egyptPriceEgp <= 100000)) &&
+      (!('egyptPackSize' in data) || (data.egyptPackSize is number && data.egyptPackSize >= 1 && data.egyptPackSize <= 10000)) &&
+      (!('germanyPriceEur' in data) || (data.germanyPriceEur is number && data.germanyPriceEur >= 0.01 && data.germanyPriceEur <= 10000)) &&
+      (!('germanyPackSize' in data) || (data.germanyPackSize is number && data.germanyPackSize >= 1 && data.germanyPackSize <= 10000)) &&
+      (!('ukPriceGbp' in data) || (data.ukPriceGbp is number && data.ukPriceGbp >= 0.01 && data.ukPriceGbp <= 10000)) &&
+      (!('ukPackSize' in data) || (data.ukPackSize is number && data.ukPackSize >= 1 && data.ukPackSize <= 10000)) &&
+      (!('francePriceEur' in data) || (data.francePriceEur is number && data.francePriceEur >= 0.01 && data.francePriceEur <= 10000)) &&
+      (!('francePackSize' in data) || (data.francePackSize is number && data.francePackSize >= 1 && data.francePackSize <= 10000)) &&
+      (!('brazilPriceBrl' in data) || (data.brazilPriceBrl is number && data.brazilPriceBrl >= 0.01 && data.brazilPriceBrl <= 100000)) &&
+      (!('brazilPackSize' in data) || (data.brazilPackSize is number && data.brazilPackSize >= 1 && data.brazilPackSize <= 10000)) &&
+      (!('nigeriaPriceNgn' in data) || (data.nigeriaPriceNgn is number && data.nigeriaPriceNgn >= 1 && data.nigeriaPriceNgn <= 1000000)) &&
+      (!('nigeriaPackSize' in data) || (data.nigeriaPackSize is number && data.nigeriaPackSize >= 1 && data.nigeriaPackSize <= 10000)) &&
+      (!('tanzaniaPriceTzs' in data) || (data.tanzaniaPriceTzs is number && data.tanzaniaPriceTzs >= 1 && data.tanzaniaPriceTzs <= 1000000)) &&
+      (!('tanzaniaPackSize' in data) || (data.tanzaniaPackSize is number && data.tanzaniaPackSize >= 1 && data.tanzaniaPackSize <= 10000)) &&
       data.hostRateInrPerMin is number && data.hostRateInrPerMin >= 0.5 && data.hostRateInrPerMin <= 1000 &&
+      (!('videoCallingEnabled' in data) || data.videoCallingEnabled is bool) &&
       data.updatedAt is timestamp;
     }
 
@@ -262,7 +287,7 @@ service cloud.firestore {
       ]) &&
       isValidCountry(data.countryCode) &&
       data.countryCode == docId &&
-      data.currency is string && data.currency in ['INR', 'SAR', 'AED', 'QAR', 'CAD', 'PHP'] &&
+      data.currency is string && data.currency in ['INR', 'SAR', 'AED', 'QAR', 'CAD', 'PHP', 'USD', 'EGP', 'EUR', 'GBP', 'BRL', 'NGN', 'TZS'] &&
       data.packSize is number && data.packSize >= 1 && data.packSize <= 10000 &&
       data.price is number && data.price >= 0.01 && data.price <= 100000 &&
       data.updatedAt is timestamp;
@@ -281,13 +306,36 @@ service cloud.firestore {
       data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 60 &&
       data.type is string && data.type in ['recharge', 'call_billing', 'payout'] &&
       isValidCountry(data.countryCode) &&
-      data.currency is string && data.currency in ['INR', 'SAR', 'AED', 'QAR', 'CAD', 'PHP'] &&
+      data.currency is string && data.currency in ['INR', 'SAR', 'AED', 'QAR', 'CAD', 'PHP', 'USD', 'EGP', 'EUR', 'GBP', 'BRL', 'NGN', 'TZS'] &&
       data.amountLocal is number && data.amountLocal >= 0 && data.amountLocal <= 1000000 &&
       data.amountInr is number && data.amountInr >= 0 && data.amountInr <= 10000000 &&
       data.diamonds is number && data.diamonds >= 0 && data.diamonds <= 1000000 &&
       data.hostEarnedInr is number && data.hostEarnedInr >= 0 && data.hostEarnedInr <= 1000000 &&
       data.adminProfitInr is number && data.adminProfitInr >= 0 && data.adminProfitInr <= 1000000 &&
       data.createdAt is timestamp;
+    }
+
+    function isValidCallAlert(data) {
+      return data.keys().hasAll([
+        'callerUid', 'callerName', 'callerGender', 'hostUid', 'hostName',
+        'hostSpecialId', 'alertType', 'message', 'seen', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'callerUid', 'callerName', 'callerGender', 'hostUid', 'hostName',
+        'hostSpecialId', 'alertType', 'message', 'seen', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.callerUid) &&
+      isValidId(data.hostUid) &&
+      data.callerUid != data.hostUid &&
+      data.callerName is string && data.callerName.size() >= 1 && data.callerName.size() <= 60 &&
+      data.callerGender is string && data.callerGender in ['Male', 'Female'] &&
+      data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 60 &&
+      data.hostSpecialId is string && data.hostSpecialId.size() <= 24 &&
+      data.alertType is string && data.alertType in ['notification', 'call'] &&
+      data.message is string && data.message.size() >= 1 && data.message.size() <= 160 &&
+      data.seen is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
     }
 
     // =========================================================
@@ -627,6 +675,44 @@ service cloud.firestore {
     match /admins/{adminUid} {
       allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
       allow list, create, update, delete: if false;
+    }
+
+    // =========================================================
+    // 11. /callAlerts/{alertId} (Live Host Call/Push Alerts)
+    // =========================================================
+    match /callAlerts/{alertId} {
+      allow get: if isVerifiedUser() && isValidId(alertId) && (
+        isAdmin() || existing().hostUid == request.auth.uid || existing().callerUid == request.auth.uid
+      );
+
+      allow list: if isVerifiedUser() && (
+        isAdmin() || existing().hostUid == request.auth.uid || existing().callerUid == request.auth.uid
+      );
+
+      allow create: if isVerifiedUser() &&
+        isValidId(alertId) &&
+        isValidCallAlert(incoming()) &&
+        incoming().callerUid == request.auth.uid &&
+        incoming().seen == false &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(alertId) &&
+        isValidCallAlert(incoming()) &&
+        incoming().callerUid == existing().callerUid &&
+        incoming().hostUid == existing().hostUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().hostUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['seen', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(alertId) && (
+        isAdmin() || existing().hostUid == request.auth.uid
+      );
     }
   }
 }

@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
-import { Lock, Phone, UserPlus } from 'lucide-react';
+import { ChevronDown, Lock, Phone, UserPlus } from 'lucide-react';
 import { useTopG } from '../store/topgStore';
 import type { CountryCode } from '../types';
-import { COUNTRIES, COUNTRY_LIST } from '../utils/pricing';
+import { COUNTRIES } from '../utils/pricing';
+import { CountryPickerModal } from './CountryPicker';
+import { PWAInstallCard } from './PWAInstallButton';
 import { TOPG_LOGO_SRC, TopGLogo } from './TopGLogo';
 
 export const AuthScreen: React.FC = () => {
@@ -15,6 +17,7 @@ export const AuthScreen: React.FC = () => {
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [countryCode, setCountryCode] = useState<CountryCode>('IN');
+  const [countryPickerOpen, setCountryPickerOpen] = useState(false);
   const [mobile, setMobile] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -50,29 +53,24 @@ export const AuthScreen: React.FC = () => {
       <header className="bg-white border-b border-[#E5E7EB]">
         <div className="max-w-3xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
           <TopGLogo compact />
-          <div>
-            <label htmlFor="auth-country" className="sr-only">
-              Select country
-            </label>
-            <select
-              id="auth-country"
-              value={countryCode}
-              onChange={(e) => setCountryCode(e.target.value as CountryCode)}
-              className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-[#F4F6F9] border border-[#E5E7EB] text-xs font-semibold text-[#111827] focus:outline-none focus:border-[#1A73E8]"
-            >
-              {COUNTRY_LIST.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.flag} {c.name} ({c.dialCode})
-                </option>
-              ))}
-            </select>
-          </div>
+          <button
+            type="button"
+            onClick={() => setCountryPickerOpen(true)}
+            aria-label={`Select country, currently ${selectedMeta.name} (${selectedMeta.dialCode})`}
+            className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-[#F4F6F9] border border-[#E5E7EB] hover:border-[#1A73E8] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+          >
+            <span aria-hidden="true">{selectedMeta.flag}</span>
+            <span className="max-w-[110px] truncate">{selectedMeta.name}</span>
+            <span className="font-mono-tabular text-[#4B5563]">{selectedMeta.dialCode}</span>
+            <ChevronDown className="w-3.5 h-3.5 text-[#6B7280] shrink-0" />
+          </button>
         </div>
       </header>
 
       {/* Direct functional Login / Register / Guest screen (zero marketing fluff) */}
       <main className="flex-1 flex items-center justify-center p-4">
-        <div className="w-full max-w-sm bg-white border border-[#E5E7EB] rounded-2xl p-6">
+        <div className="w-full max-w-sm space-y-3">
+          <div className="w-full bg-white border border-[#E5E7EB] rounded-2xl p-6">
           <div className="mb-4 text-center">
             <div className="relative w-32 aspect-[3/4] mx-auto overflow-hidden bg-white">
               <img
@@ -88,7 +86,7 @@ export const AuthScreen: React.FC = () => {
               Enter your mobile number or continue as Guest.
             </p>
             <p className="mt-2 px-2.5 py-1.5 rounded-lg bg-[#F0FDF4] border border-[#BBF7D0] text-[11px] font-semibold text-[#15803D]">
-              New users get 4 Free Diamonds (4 mins trial) · Country locks after login
+              New users get 5 Free Diamonds (5 mins trial) · Country locks after login
             </p>
           </div>
 
@@ -130,10 +128,17 @@ export const AuthScreen: React.FC = () => {
                 Mobile Number
               </label>
               <div className="flex items-center border border-[#E5E7EB] rounded-xl overflow-hidden focus-within:border-[#1A73E8] bg-white">
-                <span className="px-3 py-3 bg-[#F4F6F9] border-r border-[#E5E7EB] text-xs font-semibold text-[#374151] whitespace-nowrap tabular-nums">
-                  {selectedMeta.flag} {selectedMeta.dialCode}
-                </span>
-                <div className="flex items-center flex-1 px-3">
+                <button
+                  type="button"
+                  onClick={() => setCountryPickerOpen(true)}
+                  aria-label={`Change country code, currently ${selectedMeta.name} ${selectedMeta.dialCode}`}
+                  className="min-h-[44px] px-3 py-2.5 bg-[#F4F6F9] hover:bg-[#E8F0FE] border-r border-[#E5E7EB] text-xs font-semibold text-[#111827] whitespace-nowrap tabular-nums inline-flex items-center gap-1 transition-colors shrink-0"
+                >
+                  <span aria-hidden="true">{selectedMeta.flag}</span>
+                  <span>{selectedMeta.dialCode}</span>
+                  <ChevronDown className="w-3.5 h-3.5 text-[#6B7280]" />
+                </button>
+                <div className="flex items-center flex-1 px-3 min-w-0">
                   <Phone className="w-4 h-4 text-[#6B7280] mr-2 shrink-0" />
                   <input
                     id="mobile-input"
@@ -216,8 +221,16 @@ export const AuthScreen: React.FC = () => {
               <span>{googleLoading ? 'Connecting...' : 'Continue with Google'}</span>
             </button>
           </div>
+          </div>
+          <PWAInstallCard compact />
         </div>
       </main>
+      <CountryPickerModal
+        open={countryPickerOpen}
+        selectedCode={countryCode}
+        onSelect={setCountryCode}
+        onClose={() => setCountryPickerOpen(false)}
+      />
     </div>
   );
 };

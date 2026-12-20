@@ -1,4 +1,32 @@
-export type CountryCode = 'IN' | 'SA' | 'AE' | 'QA' | 'CA' | 'PH';
+export type CountryCode =
+  | 'IN'
+  | 'SA'
+  | 'AE'
+  | 'QA'
+  | 'CA'
+  | 'PH'
+  | 'US'
+  | 'EG'
+  | 'DE'
+  | 'GB'
+  | 'FR'
+  | 'BR'
+  | 'NG'
+  | 'TZ';
+export type CurrencyCode =
+  | 'INR'
+  | 'SAR'
+  | 'AED'
+  | 'QAR'
+  | 'CAD'
+  | 'PHP'
+  | 'USD'
+  | 'EGP'
+  | 'EUR'
+  | 'GBP'
+  | 'BRL'
+  | 'NGN'
+  | 'TZS';
 export type Gender = 'Male' | 'Female';
 export type UserRole = 'user' | 'host' | 'admin';
 export type CallType = 'voice' | 'video';
@@ -144,7 +172,7 @@ export interface PaymentRequestRecord {
   userName: string;
   userMobile: string;
   countryCode: CountryCode;
-  currency: 'INR' | 'SAR' | 'AED' | 'QAR' | 'CAD' | 'PHP';
+  currency: CurrencyCode;
   amountLocal: number;
   amountInr: number;
   diamonds: number;
@@ -164,13 +192,30 @@ export interface PricingConfig {
   canadaPackSize?: number; // Default 10
   philippinesPricePhp?: number; // Default 55
   philippinesPackSize?: number; // Default 10
+  americaPriceUsd?: number; // Default 0.99
+  americaPackSize?: number; // Default 10
+  egyptPriceEgp?: number; // Default 49
+  egyptPackSize?: number; // Default 10
+  germanyPriceEur?: number; // Default 0.99
+  germanyPackSize?: number; // Default 10
+  ukPriceGbp?: number; // Default 0.79
+  ukPackSize?: number; // Default 10
+  francePriceEur?: number; // Default 0.99
+  francePackSize?: number; // Default 10
+  brazilPriceBrl?: number; // Default 4.99
+  brazilPackSize?: number; // Default 10
+  nigeriaPriceNgn?: number; // Default 1490
+  nigeriaPackSize?: number; // Default 10
+  tanzaniaPriceTzs?: number; // Default 2490
+  tanzaniaPackSize?: number; // Default 10
   hostRateInrPerMin: number; // Default 3.00
+  videoCallingEnabled?: boolean; // Default false (hidden until turned on from Admin Panel)
   updatedAt: string;
 }
 
 export interface CountryPricingRecord {
   countryCode: CountryCode;
-  currency: 'INR' | 'SAR' | 'AED' | 'QAR' | 'CAD' | 'PHP';
+  currency: CurrencyCode;
   packSize: number;
   price: number;
   updatedAt: string;
@@ -182,7 +227,7 @@ export interface LedgerRecord {
   userName: string;
   type: 'recharge' | 'call_billing' | 'payout';
   countryCode: CountryCode;
-  currency: 'INR' | 'SAR' | 'AED' | 'QAR' | 'CAD' | 'PHP';
+  currency: CurrencyCode;
   amountLocal: number;
   amountInr: number;
   diamonds: number;
@@ -201,4 +246,19 @@ export interface ActiveCallSession {
   diamondsUsed: number;
   hostEarnedInr: number;
   adminProfitInr: number;
+}
+
+export interface CallAlertRecord {
+  id: string;
+  callerUid: string;
+  callerName: string;
+  callerGender: Gender;
+  hostUid: string;
+  hostName: string;
+  hostSpecialId: string;
+  alertType: 'notification' | 'call';
+  message: string;
+  seen: boolean;
+  createdAt: string;
+  updatedAt: string;
 }

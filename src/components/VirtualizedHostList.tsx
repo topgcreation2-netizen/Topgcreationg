@@ -22,8 +22,9 @@ const PAGE_SIZE = 24;
 const ROW_HEIGHT = 152; // Fixed height for smooth O(1) virtual windowing in list view
 
 export const VirtualizedHostList: React.FC<VirtualizedHostListProps> = ({ onCallHost }) => {
-  const { hosts, currentUser, getFriendStatusWith, sendFriendRequest } = useTopG();
+  const { hosts, currentUser, pricing, getFriendStatusWith, sendFriendRequest } = useTopG();
   const isHost = currentUser?.gender === 'Female';
+  const videoEnabled = Boolean(pricing.videoCallingEnabled);
   const [searchQuery, setSearchQuery] = useState('');
   const [onlineOnly, setOnlineOnly] = useState(true);
   const [viewMode, setViewMode] = useState<'paginated' | 'virtual'>('paginated');
@@ -141,8 +142,10 @@ export const VirtualizedHostList: React.FC<VirtualizedHostListProps> = ({ onCall
           </button>
         </div>
 
-        {/* Voice & Video Call Action Buttons */}
-        <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-[#F3F4F6]">
+        {/* Voice (& Video when enabled from Admin Panel) Call Action Buttons */}
+        <div
+          className={`grid ${videoEnabled ? 'grid-cols-2' : 'grid-cols-1'} gap-2.5 pt-2 border-t border-[#F3F4F6]`}
+        >
           <button
             type="button"
             onClick={() => onCallHost(host, 'voice')}
@@ -156,19 +159,21 @@ export const VirtualizedHostList: React.FC<VirtualizedHostListProps> = ({ onCall
               </span>
             )}
           </button>
-          <button
-            type="button"
-            onClick={() => onCallHost(host, 'video')}
-            className="min-h-[44px] px-3 py-2 rounded-xl bg-[#1A73E8] text-white hover:bg-[#1557B0] active:scale-[0.99] transition-all flex items-center justify-center gap-1.5 whitespace-nowrap"
-          >
-            <Video className="w-4 h-4 shrink-0" />
-            <span className="text-xs font-semibold">Video</span>
-            {!isHost && (
-              <span className="text-[11px] font-medium text-white/90 inline-flex items-center gap-0.5 tabular-nums">
-                1 <DiamondIcon size={12} />/m
-              </span>
-            )}
-          </button>
+          {videoEnabled && (
+            <button
+              type="button"
+              onClick={() => onCallHost(host, 'video')}
+              className="min-h-[44px] px-3 py-2 rounded-xl bg-[#1A73E8] text-white hover:bg-[#1557B0] active:scale-[0.99] transition-all flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              <Video className="w-4 h-4 shrink-0" />
+              <span className="text-xs font-semibold">Video</span>
+              {!isHost && (
+                <span className="text-[11px] font-medium text-white/90 inline-flex items-center gap-0.5 tabular-nums">
+                  1 <DiamondIcon size={12} />/m
+                </span>
+              )}
+            </button>
+          )}
         </div>
       </article>
     );
@@ -184,7 +189,7 @@ export const VirtualizedHostList: React.FC<VirtualizedHostListProps> = ({ onCall
               <h2 className="text-base font-bold text-[#111827]">Explore Hosts</h2>
               {currentUser && !isHost && !currentUser.freeMinutesUsed && currentUser.diamondBalance > 0 && (
                 <span className="px-2 py-0.5 rounded-md bg-[#F0FDF4] border border-[#BBF7D0] text-[11px] font-semibold text-[#15803D] whitespace-nowrap">
-                  4 Mins Free Trial Active
+                  5 Mins Free Trial Active
                 </span>
               )}
               {currentUser && !isHost && currentUser.diamondBalance === 0 && (

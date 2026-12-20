@@ -97,11 +97,11 @@
         },
         "countryCode": {
           "type": "string",
-          "enum": ["IN", "SA", "AE", "QA", "CA", "PH"]
+          "enum": ["IN", "SA", "AE", "QA", "CA", "PH", "US", "EG", "DE", "GB", "FR", "BR", "NG", "TZ"]
         },
         "country": {
           "type": "string",
-          "enum": ["IN", "SA", "AE", "QA", "CA", "PH"]
+          "enum": ["IN", "SA", "AE", "QA", "CA", "PH", "US", "EG", "DE", "GB", "FR", "BR", "NG", "TZ"]
         },
         "diamondBalance": {
           "type": "number"
@@ -249,7 +249,7 @@
         },
         "countryCode": {
           "type": "string",
-          "enum": ["IN", "SA", "AE", "QA", "CA", "PH"]
+          "enum": ["IN", "SA", "AE", "QA", "CA", "PH", "US", "EG", "DE", "GB", "FR", "BR", "NG", "TZ"]
         },
         "durationSeconds": {
           "type": "number"
@@ -376,8 +376,59 @@
         "philippinesPackSize": {
           "type": "number"
         },
+        "americaPriceUsd": {
+          "type": "number"
+        },
+        "americaPackSize": {
+          "type": "number"
+        },
+        "egyptPriceEgp": {
+          "type": "number"
+        },
+        "egyptPackSize": {
+          "type": "number"
+        },
+        "germanyPriceEur": {
+          "type": "number"
+        },
+        "germanyPackSize": {
+          "type": "number"
+        },
+        "ukPriceGbp": {
+          "type": "number"
+        },
+        "ukPackSize": {
+          "type": "number"
+        },
+        "francePriceEur": {
+          "type": "number"
+        },
+        "francePackSize": {
+          "type": "number"
+        },
+        "brazilPriceBrl": {
+          "type": "number"
+        },
+        "brazilPackSize": {
+          "type": "number"
+        },
+        "nigeriaPriceNgn": {
+          "type": "number"
+        },
+        "nigeriaPackSize": {
+          "type": "number"
+        },
+        "tanzaniaPriceTzs": {
+          "type": "number"
+        },
+        "tanzaniaPackSize": {
+          "type": "number"
+        },
         "hostRateInrPerMin": {
           "type": "number"
+        },
+        "videoCallingEnabled": {
+          "type": "boolean"
         },
         "updatedAt": {
           "type": "string",
@@ -415,11 +466,11 @@
         },
         "countryCode": {
           "type": "string",
-          "enum": ["IN", "SA", "AE", "QA", "CA", "PH"]
+          "enum": ["IN", "SA", "AE", "QA", "CA", "PH", "US", "EG", "DE", "GB", "FR", "BR", "NG", "TZ"]
         },
         "currency": {
           "type": "string",
-          "enum": ["INR", "SAR", "AED", "QAR", "CAD", "PHP"]
+          "enum": ["INR", "SAR", "AED", "QAR", "CAD", "PHP", "USD", "EGP", "EUR", "GBP", "BRL", "NGN", "TZS"]
         },
         "amountLocal": {
           "type": "number"
@@ -502,11 +553,11 @@
         },
         "countryCode": {
           "type": "string",
-          "enum": ["IN", "SA", "AE", "QA", "CA", "PH"]
+          "enum": ["IN", "SA", "AE", "QA", "CA", "PH", "US", "EG", "DE", "GB", "FR", "BR", "NG", "TZ"]
         },
         "currency": {
           "type": "string",
-          "enum": ["INR", "SAR", "AED", "QAR", "CAD", "PHP"]
+          "enum": ["INR", "SAR", "AED", "QAR", "CAD", "PHP", "USD", "EGP", "EUR", "GBP", "BRL", "NGN", "TZS"]
         },
         "amountLocal": {
           "type": "number"
@@ -574,11 +625,11 @@
       "properties": {
         "countryCode": {
           "type": "string",
-          "enum": ["IN", "SA", "AE", "QA", "CA", "PH"]
+          "enum": ["IN", "SA", "AE", "QA", "CA", "PH", "US", "EG", "DE", "GB", "FR", "BR", "NG", "TZ"]
         },
         "currency": {
           "type": "string",
-          "enum": ["INR", "SAR", "AED", "QAR", "CAD", "PHP"]
+          "enum": ["INR", "SAR", "AED", "QAR", "CAD", "PHP", "USD", "EGP", "EUR", "GBP", "BRL", "NGN", "TZS"]
         },
         "packSize": {
           "type": "number"
@@ -656,6 +707,74 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CallAlert": {
+      "title": "CallAlert",
+      "description": "Real-time notification or call alert sent by a caller to a registered Female Host.",
+      "type": "object",
+      "properties": {
+        "callerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "callerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "callerGender": {
+          "type": "string",
+          "enum": ["Male", "Female"]
+        },
+        "hostUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "hostSpecialId": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "alertType": {
+          "type": "string",
+          "enum": ["notification", "call"]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "seen": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "callerUid",
+        "callerName",
+        "callerGender",
+        "hostUid",
+        "hostName",
+        "hostSpecialId",
+        "alertType",
+        "message",
+        "seen",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -706,6 +825,10 @@
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
       "description": "Super-Admin RBAC verification records."
+    },
+    "/callAlerts/{alertId}": {
+      "schema": { "$ref": "#/entities/CallAlert" },
+      "description": "Real-time notifications and call alerts delivered to Female Hosts."
     }
   }
 }

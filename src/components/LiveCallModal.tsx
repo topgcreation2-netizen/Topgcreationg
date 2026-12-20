@@ -64,18 +64,20 @@ export const LiveCallModal: React.FC<LiveCallModalProps> = ({ onInsufficientDiam
   const elapsedRef = useRef(0);
   const endingRef = useRef(false);
 
-  // Sync cameraOn with callType on new call
+  const isVideoSession = Boolean(pricing.videoCallingEnabled && activeCall?.callType === 'video');
+
+  // Sync cameraOn with callType & admin video toggle on new call
   useEffect(() => {
     if (!activeCall) return;
     setElapsedSeconds(0);
     elapsedRef.current = 0;
     endingRef.current = false;
-    setCameraOn(activeCall.callType === 'video');
+    setCameraOn(isVideoSession);
     setMicMuted(false);
     setSpeakerMuted(false);
     setZegoConnected(false);
     setCallConnected(false);
-  }, [activeCall?.callId, activeCall?.callType]);
+  }, [activeCall?.callId, isVideoSession]);
 
   // ZEGOCLOUD Prebuilt SDK integration when valid production credentials are configured in env,
   // with clean native fallback UI + optional local WebRTC preview when keys or permissions are unavailable.
@@ -97,7 +99,7 @@ export const LiveCallModal: React.FC<LiveCallModalProps> = ({ onInsufficientDiam
       if (cancelled) return;
       setZegoConnected(false);
       setCallConnected(true);
-      if (activeCall!.callType === 'video' && navigator.mediaDevices?.getUserMedia) {
+      if (isVideoSession && navigator.mediaDevices?.getUserMedia) {
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
           if (cancelled) {
@@ -156,7 +158,8 @@ export const LiveCallModal: React.FC<LiveCallModalProps> = ({ onInsufficientDiam
             showPreJoinView: false,
             showLeavingView: false,
             showUserList: false,
-            turnOnCameraWhenJoining: activeCall!.callType === 'video',
+            turnOnCameraWhenJoining: isVideoSession,
+            showMyCameraToggleButton: isVideoSession,
             turnOnMicrophoneWhenJoining: true,
             onJoinRoom: () => {
               joinedSuccessfully = true;
@@ -204,7 +207,7 @@ export const LiveCallModal: React.FC<LiveCallModalProps> = ({ onInsufficientDiam
         mediaStreamRef.current = null;
       }
     };
-  }, [activeCall?.callId, activeCall?.roomId, activeCall?.callType, currentUser?.uid]);
+  }, [activeCall?.callId, activeCall?.roomId, isVideoSession, currentUser?.uid]);
 
   // Toggle local preview video track cleanly
   useEffect(() => {
@@ -286,7 +289,7 @@ export const LiveCallModal: React.FC<LiveCallModalProps> = ({ onInsufficientDiam
               </span>
             </div>
             <p className="text-xs text-[#4B5563] truncate">
-              {activeCall.host.age} yrs · {activeCall.callType === 'video' ? '1-on-1 Video Call' : '1-on-1 Voice Call'} · Room{' '}
+              {activeCall.host.age} yrs · {isVideoSession ? '1-on-1 Video Call' : '1-on-1 Voice Call'} · Room{' '}
               <span className="font-mono-tabular">{activeCall.roomId}</span>
             </p>
           </div>
@@ -296,7 +299,7 @@ export const LiveCallModal: React.FC<LiveCallModalProps> = ({ onInsufficientDiam
           <div className="flex items-center gap-2 shrink-0">
             {!currentUser.freeMinutesUsed && currentUser.diamondBalance > 0 && (
               <span className="hidden sm:inline-flex px-2.5 py-1 rounded-md bg-[#F0FDF4] border border-[#BBF7D0] text-[11px] font-semibold text-[#15803D] whitespace-nowrap">
-                4 Mins Free Trial Active
+                5 Mins Free Trial Active
               </span>
             )}
             <div className="px-3 py-1.5 rounded-xl bg-[#F4F6F9] border border-[#E5E7EB] inline-flex items-center gap-1.5">
@@ -392,7 +395,7 @@ export const LiveCallModal: React.FC<LiveCallModalProps> = ({ onInsufficientDiam
                 </p>
                 <p className="mt-1 text-xs text-[#15803D] font-semibold">
                   {callConnected
-                    ? `Connected via TopG ${activeCall.callType === 'video' ? 'HD Video' : 'Crystal Voice'}`
+                    ? `Connected via TopG ${isVideoSession ? 'HD Video' : 'Crystal Voice'}`
                     : 'Connecting instantly...'}
                 </p>
               </div>
@@ -402,7 +405,7 @@ export const LiveCallModal: React.FC<LiveCallModalProps> = ({ onInsufficientDiam
                 Visible to Host: <strong className="text-[#111827]">{currentUser.name}</strong> ({currentUser.age} yrs, {currentUser.gender})
               </div>
 
-              {activeCall.callType === 'video' && (
+              {isVideoSession && (
                 <div className="flex justify-center">
                   {cameraStatus === 'live' && cameraOn ? (
                     <div className="w-36 h-48 rounded-xl overflow-hidden border border-[#E5E7EB] bg-[#F4F6F9]">
@@ -474,7 +477,7 @@ export const LiveCallModal: React.FC<LiveCallModalProps> = ({ onInsufficientDiam
             {micMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
           </button>
 
-          {activeCall.callType === 'video' && (
+          {isVideoSession && (
             <button
               type="button"
               onClick={() => setCameraOn((c) => !c)}

@@ -219,7 +219,9 @@ export const HostDashboard: React.FC = () => {
             <p className="mt-1.5 text-2xl font-bold text-[#111827] font-mono-tabular">
               {currentUser.totalCalls + myCalls.length}
             </p>
-            <p className="mt-0.5 text-xs text-[#6B7280]">Voice &amp; Video sessions</p>
+            <p className="mt-0.5 text-xs text-[#6B7280]">
+              {pricing.videoCallingEnabled ? 'Voice & Video sessions' : 'Voice sessions'}
+            </p>
           </div>
 
           <div className="p-4 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB]">

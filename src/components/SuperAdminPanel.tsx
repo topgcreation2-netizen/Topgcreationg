@@ -9,6 +9,8 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  Video,
+  VideoOff,
   X,
 } from 'lucide-react';
 import { isSuperAdminAccount, useTopG } from '../store/topgStore';
@@ -32,6 +34,7 @@ export const SuperAdminPanel: React.FC = () => {
     callHistory,
     ledger,
     adminUpdatePricing,
+    adminSetVideoCalling,
     adminSaveCountryPricing,
     adminUpdateHostStatus,
     adminResolvePayout,
@@ -50,6 +53,7 @@ export const SuperAdminPanel: React.FC = () => {
 
   // Host Search Engine state
   const [hostSearch, setHostSearch] = useState('');
+  const [togglingVideo, setTogglingVideo] = useState(false);
 
   // Dynamic Pricing & Diamond Controller draft state
   const [packSize, setPackSize] = useState(pricing.diamondPackSize);
@@ -65,6 +69,30 @@ export const SuperAdminPanel: React.FC = () => {
   );
   const [philippinesPrice, setPhilippinesPrice] = useState(pricing.philippinesPricePhp ?? 55);
   const [savingPhilippines, setSavingPhilippines] = useState(false);
+  const [americaPackSize, setAmericaPackSize] = useState(pricing.americaPackSize ?? 10);
+  const [americaPrice, setAmericaPrice] = useState(pricing.americaPriceUsd ?? 0.99);
+  const [savingAmerica, setSavingAmerica] = useState(false);
+  const [egyptPackSize, setEgyptPackSize] = useState(pricing.egyptPackSize ?? 10);
+  const [egyptPrice, setEgyptPrice] = useState(pricing.egyptPriceEgp ?? 49);
+  const [savingEgypt, setSavingEgypt] = useState(false);
+  const [germanyPackSize, setGermanyPackSize] = useState(pricing.germanyPackSize ?? 10);
+  const [germanyPrice, setGermanyPrice] = useState(pricing.germanyPriceEur ?? 0.99);
+  const [savingGermany, setSavingGermany] = useState(false);
+  const [ukPackSize, setUkPackSize] = useState(pricing.ukPackSize ?? 10);
+  const [ukPrice, setUkPrice] = useState(pricing.ukPriceGbp ?? 0.79);
+  const [savingUk, setSavingUk] = useState(false);
+  const [francePackSize, setFrancePackSize] = useState(pricing.francePackSize ?? 10);
+  const [francePrice, setFrancePrice] = useState(pricing.francePriceEur ?? 0.99);
+  const [savingFrance, setSavingFrance] = useState(false);
+  const [brazilPackSize, setBrazilPackSize] = useState(pricing.brazilPackSize ?? 10);
+  const [brazilPrice, setBrazilPrice] = useState(pricing.brazilPriceBrl ?? 4.99);
+  const [savingBrazil, setSavingBrazil] = useState(false);
+  const [nigeriaPackSize, setNigeriaPackSize] = useState(pricing.nigeriaPackSize ?? 10);
+  const [nigeriaPrice, setNigeriaPrice] = useState(pricing.nigeriaPriceNgn ?? 1490);
+  const [savingNigeria, setSavingNigeria] = useState(false);
+  const [tanzaniaPackSize, setTanzaniaPackSize] = useState(pricing.tanzaniaPackSize ?? 10);
+  const [tanzaniaPrice, setTanzaniaPrice] = useState(pricing.tanzaniaPriceTzs ?? 2490);
+  const [savingTanzania, setSavingTanzania] = useState(false);
   const [hostRate, setHostRate] = useState(pricing.hostRateInrPerMin);
   const [savingPricing, setSavingPricing] = useState(false);
 
@@ -78,6 +106,22 @@ export const SuperAdminPanel: React.FC = () => {
     setCanadaPrice(pricing.canadaPriceCad ?? 1.49);
     setPhilippinesPackSize(pricing.philippinesPackSize ?? 10);
     setPhilippinesPrice(pricing.philippinesPricePhp ?? 55);
+    setAmericaPackSize(pricing.americaPackSize ?? 10);
+    setAmericaPrice(pricing.americaPriceUsd ?? 0.99);
+    setEgyptPackSize(pricing.egyptPackSize ?? 10);
+    setEgyptPrice(pricing.egyptPriceEgp ?? 49);
+    setGermanyPackSize(pricing.germanyPackSize ?? 10);
+    setGermanyPrice(pricing.germanyPriceEur ?? 0.99);
+    setUkPackSize(pricing.ukPackSize ?? 10);
+    setUkPrice(pricing.ukPriceGbp ?? 0.79);
+    setFrancePackSize(pricing.francePackSize ?? 10);
+    setFrancePrice(pricing.francePriceEur ?? 0.99);
+    setBrazilPackSize(pricing.brazilPackSize ?? 10);
+    setBrazilPrice(pricing.brazilPriceBrl ?? 4.99);
+    setNigeriaPackSize(pricing.nigeriaPackSize ?? 10);
+    setNigeriaPrice(pricing.nigeriaPriceNgn ?? 1490);
+    setTanzaniaPackSize(pricing.tanzaniaPackSize ?? 10);
+    setTanzaniaPrice(pricing.tanzaniaPriceTzs ?? 2490);
     setHostRate(pricing.hostRateInrPerMin);
   }, [pricing]);
 
@@ -181,6 +225,22 @@ export const SuperAdminPanel: React.FC = () => {
     canadaPriceCad: Number(Math.max(0.01, Number(canadaPrice) || 1.49).toFixed(2)),
     philippinesPackSize: Math.max(1, Math.round(Number(philippinesPackSize) || 10)),
     philippinesPricePhp: Number(Math.max(0.01, Number(philippinesPrice) || 55).toFixed(2)),
+    americaPackSize: Math.max(1, Math.round(Number(americaPackSize) || 10)),
+    americaPriceUsd: Number(Math.max(0.01, Number(americaPrice) || 0.99).toFixed(2)),
+    egyptPackSize: Math.max(1, Math.round(Number(egyptPackSize) || 10)),
+    egyptPriceEgp: Number(Math.max(0.01, Number(egyptPrice) || 49).toFixed(2)),
+    germanyPackSize: Math.max(1, Math.round(Number(germanyPackSize) || 10)),
+    germanyPriceEur: Number(Math.max(0.01, Number(germanyPrice) || 0.99).toFixed(2)),
+    ukPackSize: Math.max(1, Math.round(Number(ukPackSize) || 10)),
+    ukPriceGbp: Number(Math.max(0.01, Number(ukPrice) || 0.79).toFixed(2)),
+    francePackSize: Math.max(1, Math.round(Number(francePackSize) || 10)),
+    francePriceEur: Number(Math.max(0.01, Number(francePrice) || 0.99).toFixed(2)),
+    brazilPackSize: Math.max(1, Math.round(Number(brazilPackSize) || 10)),
+    brazilPriceBrl: Number(Math.max(0.01, Number(brazilPrice) || 4.99).toFixed(2)),
+    nigeriaPackSize: Math.max(1, Math.round(Number(nigeriaPackSize) || 10)),
+    nigeriaPriceNgn: Number(Math.max(1, Number(nigeriaPrice) || 1490).toFixed(2)),
+    tanzaniaPackSize: Math.max(1, Math.round(Number(tanzaniaPackSize) || 10)),
+    tanzaniaPriceTzs: Number(Math.max(1, Number(tanzaniaPrice) || 2490).toFixed(2)),
     hostRateInrPerMin: Math.max(0.5, Number(hostRate) || 3),
     updatedAt: pricing.updatedAt,
   };
@@ -191,6 +251,14 @@ export const SuperAdminPanel: React.FC = () => {
   const qatarEcon = calculateMinuteEconomics('QA', draftPricing);
   const canadaEcon = calculateMinuteEconomics('CA', draftPricing);
   const philippinesEcon = calculateMinuteEconomics('PH', draftPricing);
+  const americaEcon = calculateMinuteEconomics('US', draftPricing);
+  const egyptEcon = calculateMinuteEconomics('EG', draftPricing);
+  const germanyEcon = calculateMinuteEconomics('DE', draftPricing);
+  const ukEcon = calculateMinuteEconomics('GB', draftPricing);
+  const franceEcon = calculateMinuteEconomics('FR', draftPricing);
+  const brazilEcon = calculateMinuteEconomics('BR', draftPricing);
+  const nigeriaEcon = calculateMinuteEconomics('NG', draftPricing);
+  const tanzaniaEcon = calculateMinuteEconomics('TZ', draftPricing);
 
   const handleSavePricing = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -206,7 +274,24 @@ export const SuperAdminPanel: React.FC = () => {
         canadaPriceCad: draftPricing.canadaPriceCad,
         philippinesPackSize: draftPricing.philippinesPackSize,
         philippinesPricePhp: draftPricing.philippinesPricePhp,
+        americaPackSize: draftPricing.americaPackSize,
+        americaPriceUsd: draftPricing.americaPriceUsd,
+        egyptPackSize: draftPricing.egyptPackSize,
+        egyptPriceEgp: draftPricing.egyptPriceEgp,
+        germanyPackSize: draftPricing.germanyPackSize,
+        germanyPriceEur: draftPricing.germanyPriceEur,
+        ukPackSize: draftPricing.ukPackSize,
+        ukPriceGbp: draftPricing.ukPriceGbp,
+        francePackSize: draftPricing.francePackSize,
+        francePriceEur: draftPricing.francePriceEur,
+        brazilPackSize: draftPricing.brazilPackSize,
+        brazilPriceBrl: draftPricing.brazilPriceBrl,
+        nigeriaPackSize: draftPricing.nigeriaPackSize,
+        nigeriaPriceNgn: draftPricing.nigeriaPriceNgn,
+        tanzaniaPackSize: draftPricing.tanzaniaPackSize,
+        tanzaniaPriceTzs: draftPricing.tanzaniaPriceTzs,
         hostRateInrPerMin: draftPricing.hostRateInrPerMin,
+        videoCallingEnabled: Boolean(pricing.videoCallingEnabled),
       });
     } finally {
       setSavingPricing(false);
@@ -234,6 +319,102 @@ export const SuperAdminPanel: React.FC = () => {
       });
     } finally {
       setSavingPhilippines(false);
+    }
+  };
+
+  const handleSaveAmerica = async () => {
+    setSavingAmerica(true);
+    try {
+      await adminSaveCountryPricing('US', {
+        packSize: draftPricing.americaPackSize,
+        price: draftPricing.americaPriceUsd,
+      });
+    } finally {
+      setSavingAmerica(false);
+    }
+  };
+
+  const handleSaveEgypt = async () => {
+    setSavingEgypt(true);
+    try {
+      await adminSaveCountryPricing('EG', {
+        packSize: draftPricing.egyptPackSize,
+        price: draftPricing.egyptPriceEgp,
+      });
+    } finally {
+      setSavingEgypt(false);
+    }
+  };
+
+  const handleSaveGermany = async () => {
+    setSavingGermany(true);
+    try {
+      await adminSaveCountryPricing('DE', {
+        packSize: draftPricing.germanyPackSize,
+        price: draftPricing.germanyPriceEur,
+      });
+    } finally {
+      setSavingGermany(false);
+    }
+  };
+
+  const handleSaveUk = async () => {
+    setSavingUk(true);
+    try {
+      await adminSaveCountryPricing('GB', {
+        packSize: draftPricing.ukPackSize,
+        price: draftPricing.ukPriceGbp,
+      });
+    } finally {
+      setSavingUk(false);
+    }
+  };
+
+  const handleSaveFrance = async () => {
+    setSavingFrance(true);
+    try {
+      await adminSaveCountryPricing('FR', {
+        packSize: draftPricing.francePackSize,
+        price: draftPricing.francePriceEur,
+      });
+    } finally {
+      setSavingFrance(false);
+    }
+  };
+
+  const handleSaveBrazil = async () => {
+    setSavingBrazil(true);
+    try {
+      await adminSaveCountryPricing('BR', {
+        packSize: draftPricing.brazilPackSize,
+        price: draftPricing.brazilPriceBrl,
+      });
+    } finally {
+      setSavingBrazil(false);
+    }
+  };
+
+  const handleSaveNigeria = async () => {
+    setSavingNigeria(true);
+    try {
+      await adminSaveCountryPricing('NG', {
+        packSize: draftPricing.nigeriaPackSize,
+        price: draftPricing.nigeriaPriceNgn,
+      });
+    } finally {
+      setSavingNigeria(false);
+    }
+  };
+
+  const handleSaveTanzania = async () => {
+    setSavingTanzania(true);
+    try {
+      await adminSaveCountryPricing('TZ', {
+        packSize: draftPricing.tanzaniaPackSize,
+        price: draftPricing.tanzaniaPriceTzs,
+      });
+    } finally {
+      setSavingTanzania(false);
     }
   };
 
@@ -348,6 +529,74 @@ export const SuperAdminPanel: React.FC = () => {
           </p>
           <span className="text-[11px] text-[#4B5563]">Disbursed UPI</span>
         </div>
+      </section>
+
+      {/* Video Calling Global Switch (Off by default — hidden in app when Off) */}
+      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3 min-w-0">
+          <div
+            className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
+              pricing.videoCallingEnabled
+                ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]'
+                : 'bg-[#F4F6F9] border-[#E5E7EB] text-[#6B7280]'
+            }`}
+          >
+            {pricing.videoCallingEnabled ? (
+              <Video className="w-5 h-5" />
+            ) : (
+              <VideoOff className="w-5 h-5" />
+            )}
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center flex-wrap gap-2">
+              <h3 className="text-base font-bold text-[#111827]">Video Calling</h3>
+              <span
+                className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold whitespace-nowrap ${
+                  pricing.videoCallingEnabled
+                    ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]'
+                    : 'bg-[#F4F6F9] border-[#E5E7EB] text-[#4B5563]'
+                }`}
+              >
+                {pricing.videoCallingEnabled ? 'On · Visible in app' : 'Off · Hidden in app'}
+              </span>
+            </div>
+            <p className="mt-0.5 text-xs text-[#4B5563]">
+              {pricing.videoCallingEnabled
+                ? 'Video call buttons are active across Explore, Friends, and live calls.'
+                : 'Video calling is turned off and completely hidden from users and hosts until you turn it on.'}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={Boolean(pricing.videoCallingEnabled)}
+          disabled={togglingVideo}
+          onClick={() => {
+            setTogglingVideo(true);
+            void adminSetVideoCalling(!pricing.videoCallingEnabled).finally(() =>
+              setTogglingVideo(false)
+            );
+          }}
+          className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors disabled:opacity-60 ${
+            pricing.videoCallingEnabled
+              ? 'bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] hover:bg-[#FEE2E2]'
+              : 'bg-[#1A73E8] text-white hover:bg-[#1557B0]'
+          }`}
+        >
+          {pricing.videoCallingEnabled ? (
+            <>
+              <VideoOff className="w-4 h-4 shrink-0" />
+              <span>{togglingVideo ? 'Updating...' : 'Turn Off Video'}</span>
+            </>
+          ) : (
+            <>
+              <Video className="w-4 h-4 shrink-0" />
+              <span>{togglingVideo ? 'Updating...' : 'Turn On Video'}</span>
+            </>
+          )}
+        </button>
       </section>
 
       {/* 0. Payment Verification Queue (Time-Matched 12-Digit UTR Cards) */}
@@ -831,7 +1080,7 @@ export const SuperAdminPanel: React.FC = () => {
               Country Pricing Settings
             </h3>
             <p className="text-xs text-[#4B5563]">
-              Adjust Diamond pack quantity (e.g. 10 → 12 or 15) and edit India, Saudi Arabia, UAE, Qatar, Canada, and Philippines prices in real time.
+              Adjust Diamond pack quantity and edit live prices for all 14 supported countries in real time.
             </p>
           </div>
           <span className="text-xs font-semibold text-[#1A73E8] inline-flex items-center gap-1 font-mono-tabular">
@@ -1119,6 +1368,198 @@ export const SuperAdminPanel: React.FC = () => {
                 </button>
               </div>
             </div>
+
+            {/* America (US), Egypt (EG), Germany (DE) Editable Cards synced to country_pricing */}
+            {[
+              {
+                code: 'US' as const,
+                idPrefix: 'america',
+                packVal: americaPackSize,
+                setPackVal: setAmericaPackSize,
+                priceVal: americaPrice,
+                setPriceVal: setAmericaPrice,
+                draftPack: draftPricing.americaPackSize,
+                draftPrice: draftPricing.americaPriceUsd,
+                econ: americaEcon,
+                saving: savingAmerica,
+                onSave: handleSaveAmerica,
+                maxPrice: 10000,
+              },
+              {
+                code: 'EG' as const,
+                idPrefix: 'egypt',
+                packVal: egyptPackSize,
+                setPackVal: setEgyptPackSize,
+                priceVal: egyptPrice,
+                setPriceVal: setEgyptPrice,
+                draftPack: draftPricing.egyptPackSize,
+                draftPrice: draftPricing.egyptPriceEgp,
+                econ: egyptEcon,
+                saving: savingEgypt,
+                onSave: handleSaveEgypt,
+                maxPrice: 100000,
+              },
+              {
+                code: 'DE' as const,
+                idPrefix: 'germany',
+                packVal: germanyPackSize,
+                setPackVal: setGermanyPackSize,
+                priceVal: germanyPrice,
+                setPriceVal: setGermanyPrice,
+                draftPack: draftPricing.germanyPackSize,
+                draftPrice: draftPricing.germanyPriceEur,
+                econ: germanyEcon,
+                saving: savingGermany,
+                onSave: handleSaveGermany,
+                maxPrice: 10000,
+              },
+              {
+                code: 'GB' as const,
+                idPrefix: 'uk',
+                packVal: ukPackSize,
+                setPackVal: setUkPackSize,
+                priceVal: ukPrice,
+                setPriceVal: setUkPrice,
+                draftPack: draftPricing.ukPackSize,
+                draftPrice: draftPricing.ukPriceGbp,
+                econ: ukEcon,
+                saving: savingUk,
+                onSave: handleSaveUk,
+                maxPrice: 10000,
+              },
+              {
+                code: 'FR' as const,
+                idPrefix: 'france',
+                packVal: francePackSize,
+                setPackVal: setFrancePackSize,
+                priceVal: francePrice,
+                setPriceVal: setFrancePrice,
+                draftPack: draftPricing.francePackSize,
+                draftPrice: draftPricing.francePriceEur,
+                econ: franceEcon,
+                saving: savingFrance,
+                onSave: handleSaveFrance,
+                maxPrice: 10000,
+              },
+              {
+                code: 'BR' as const,
+                idPrefix: 'brazil',
+                packVal: brazilPackSize,
+                setPackVal: setBrazilPackSize,
+                priceVal: brazilPrice,
+                setPriceVal: setBrazilPrice,
+                draftPack: draftPricing.brazilPackSize,
+                draftPrice: draftPricing.brazilPriceBrl,
+                econ: brazilEcon,
+                saving: savingBrazil,
+                onSave: handleSaveBrazil,
+                maxPrice: 100000,
+              },
+              {
+                code: 'NG' as const,
+                idPrefix: 'nigeria',
+                packVal: nigeriaPackSize,
+                setPackVal: setNigeriaPackSize,
+                priceVal: nigeriaPrice,
+                setPriceVal: setNigeriaPrice,
+                draftPack: draftPricing.nigeriaPackSize,
+                draftPrice: draftPricing.nigeriaPriceNgn,
+                econ: nigeriaEcon,
+                saving: savingNigeria,
+                onSave: handleSaveNigeria,
+                maxPrice: 1000000,
+              },
+              {
+                code: 'TZ' as const,
+                idPrefix: 'tanzania',
+                packVal: tanzaniaPackSize,
+                setPackVal: setTanzaniaPackSize,
+                priceVal: tanzaniaPrice,
+                setPriceVal: setTanzaniaPrice,
+                draftPack: draftPricing.tanzaniaPackSize,
+                draftPrice: draftPricing.tanzaniaPriceTzs,
+                econ: tanzaniaEcon,
+                saving: savingTanzania,
+                onSave: handleSaveTanzania,
+                maxPrice: 1000000,
+              },
+            ].map((item) => {
+              const meta = COUNTRIES[item.code];
+              return (
+                <div
+                  key={item.code}
+                  className="p-4 rounded-xl bg-white border border-[#E5E7EB] space-y-2.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-[#111827]">
+                      {meta.flag} {meta.name} ({meta.dialCode})
+                    </span>
+                    <span className="text-[11px] font-mono-tabular text-[#6B7280]">
+                      {meta.currency} ({meta.symbol})
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label
+                        htmlFor={`admin-${item.idPrefix}-pack`}
+                        className="block text-[11px] font-semibold text-[#4B5563] mb-1"
+                      >
+                        Minutes / Diamonds
+                      </label>
+                      <input
+                        id={`admin-${item.idPrefix}-pack`}
+                        type="number"
+                        step={1}
+                        min={1}
+                        max={10000}
+                        value={item.packVal}
+                        onChange={(e) => item.setPackVal(Math.max(1, Number(e.target.value)))}
+                        className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[#E5E7EB] text-sm font-bold font-mono-tabular text-[#111827] focus:outline-none focus:border-[#1A73E8]"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor={`admin-${item.idPrefix}-price`}
+                        className="block text-[11px] font-semibold text-[#4B5563] mb-1"
+                      >
+                        Price ({meta.currency} {meta.symbol})
+                      </label>
+                      <input
+                        id={`admin-${item.idPrefix}-price`}
+                        type="number"
+                        step="0.01"
+                        min={0.01}
+                        max={item.maxPrice}
+                        value={item.priceVal}
+                        onChange={(e) => item.setPriceVal(Number(e.target.value))}
+                        className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-[#E5E7EB] text-sm font-bold font-mono-tabular text-[#111827] focus:outline-none focus:border-[#1A73E8]"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <div className="text-[11px] text-[#4B5563] space-y-0.5 tabular-nums">
+                      <p>
+                        Pack: {item.draftPack} 💎 ={' '}
+                        <strong className="text-[#111827]">
+                          {formatLocalPrice(item.code, item.draftPrice)}
+                        </strong>
+                      </p>
+                      <p className="text-[#15803D] font-semibold">
+                        Admin Margin: {formatInr(item.econ.adminProfitInr)}/min
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={item.saving}
+                      onClick={() => void item.onSave()}
+                      className="min-h-[38px] px-4 py-1.5 rounded-lg bg-[#1A73E8] text-white text-xs font-semibold hover:bg-[#1557B0] transition-colors disabled:opacity-60 whitespace-nowrap"
+                    >
+                      {item.saving ? 'Saving...' : `Save ${meta.name}`}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
 
           <div className="flex justify-end">

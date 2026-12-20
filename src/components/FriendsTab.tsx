@@ -12,6 +12,7 @@ interface FriendsTabProps {
 export const FriendsTab: React.FC<FriendsTabProps> = ({ onCallHost }) => {
   const {
     currentUser,
+    pricing,
     friendRequests,
     incomingPendingRequests,
     acceptedFriends,
@@ -20,6 +21,7 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({ onCallHost }) => {
 
   if (!currentUser) return null;
   const isHost = currentUser.gender === 'Female';
+  const videoEnabled = Boolean(pricing.videoCallingEnabled);
 
   const sentPending = friendRequests.filter(
     (r) => r.fromUid === currentUser.uid && r.status === 'pending'
@@ -35,7 +37,7 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({ onCallHost }) => {
               Friend Requests &amp; Call Permissions
             </h2>
             <p className="text-xs text-[#4B5563]">
-              Accepting grants permission for direct Voice &amp; Video calls anytime.
+              Accepting grants permission for direct {videoEnabled ? 'Voice & Video' : 'Voice'} calls anytime.
             </p>
           </div>
           <span className="text-xs font-semibold text-[#1A73E8] font-mono-tabular">
@@ -120,7 +122,7 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({ onCallHost }) => {
             <p className="mt-2 text-sm font-semibold text-[#111827]">No friends added yet</p>
             <p className="mt-1 text-xs text-[#6B7280] max-w-sm mx-auto">
               Tap &ldquo;Add Friend&rdquo; on any Host card or inside an active call. Once accepted,
-              they appear here for direct Voice &amp; Video calls.
+              they appear here for direct {videoEnabled ? 'Voice & Video' : 'Voice'} calls.
             </p>
           </div>
         ) : (
@@ -167,14 +169,16 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({ onCallHost }) => {
                       </span>
                     )}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => onCallHost(friend, 'video')}
-                    className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[#1A73E8] text-white hover:bg-[#1557B0] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-                  >
-                    <Video className="w-4 h-4" />
-                    <span>Video</span>
-                  </button>
+                  {videoEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => onCallHost(friend, 'video')}
+                      className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[#1A73E8] text-white hover:bg-[#1557B0] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Video className="w-4 h-4" />
+                      <span>Video</span>
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
