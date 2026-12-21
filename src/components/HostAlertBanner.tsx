@@ -10,9 +10,9 @@ interface HostAlertBannerProps {
 }
 
 /**
- * Clean white/blue live alert system shown to logged-in Female Hosts:
- * - Full-screen Incoming Call / Ring Popup with sound and vibration for live Voice/Video calls
- * - Compact white/blue top banner for general notifications and notification permission prompt
+ * Clean white/blue live alert system shown to logged-in users:
+ * - Female Hosts: Full-screen Incoming Call / Ring Popup with sound and vibration + notifications
+ * - Male Callers: Live Host invite notifications ("[Host Name] is online and inviting you to talk on TopG!")
  */
 export const HostAlertBanner: React.FC<HostAlertBannerProps> = ({ onOpenFriends }) => {
   const {
@@ -23,9 +23,9 @@ export const HostAlertBanner: React.FC<HostAlertBannerProps> = ({ onOpenFriends 
     dismissIncomingAlert,
   } = useTopG();
 
+  const isHost = currentUser?.gender === 'Female';
   const isCallRinging =
-    Boolean(currentUser && currentUser.gender === 'Female') &&
-    incomingCallAlert?.alertType === 'call';
+    Boolean(currentUser) && incomingCallAlert?.alertType === 'call';
 
   useEffect(() => {
     if (!isCallRinging) return;
@@ -35,12 +35,13 @@ export const HostAlertBanner: React.FC<HostAlertBannerProps> = ({ onOpenFriends 
     };
   }, [isCallRinging, incomingCallAlert?.id]);
 
-  if (!currentUser || currentUser.gender !== 'Female') return null;
+  if (!currentUser) return null;
 
   const callerCountry = incomingCallAlert?.callerCountryCode
     ? COUNTRIES[incomingCallAlert.callerCountryCode]
     : null;
   const isVideoCall = incomingCallAlert?.callType === 'video';
+  const isHostInvite = !isHost && incomingCallAlert?.callerGender === 'Female';
 
   return (
     <div className="space-y-2.5">
@@ -49,7 +50,9 @@ export const HostAlertBanner: React.FC<HostAlertBannerProps> = ({ onOpenFriends 
           <div className="flex items-center gap-2.5 min-w-0">
             <Bell className="w-4 h-4 text-[#1A73E8] shrink-0" />
             <p className="text-xs text-[#374151]">
-              Enable mobile push alerts with sound and vibration so you never miss incoming calls even when away.
+              {isHost
+                ? 'Enable mobile push alerts with sound and vibration so you never miss incoming calls even when away.'
+                : 'Enable mobile push notifications so you catch live call invites from online hosts right away.'}
             </p>
           </div>
           <button
@@ -136,17 +139,32 @@ export const HostAlertBanner: React.FC<HostAlertBannerProps> = ({ onOpenFriends 
       {incomingCallAlert && incomingCallAlert.alertType !== 'call' && (
         <div
           role="alert"
-          className="bg-white border-2 border-[#1A73E8] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          className={`bg-white rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            isHostInvite ? 'border-2 border-[#25D366]' : 'border-2 border-[#1A73E8]'
+          }`}
         >
           <div className="flex items-start gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-[#F0F9FF] border border-[#BAE6FD] text-[#1A73E8]">
+            <div
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
+                isHostInvite
+                  ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]'
+                  : 'bg-[#F0F9FF] border-[#BAE6FD] text-[#1A73E8]'
+              }`}
+            >
               <BellRing className="w-5 h-5" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center flex-wrap gap-2">
                 <span className="text-sm font-bold text-[#111827] truncate">
-                  New Notification
+                  {isHostInvite
+                    ? `Invite from ${incomingCallAlert.callerName}`
+                    : 'New Notification'}
                 </span>
+                {incomingCallAlert.hostSpecialId && isHostInvite && (
+                  <span className="text-[11px] font-mono-tabular font-semibold text-[#1A73E8]">
+                    {incomingCallAlert.hostSpecialId}
+                  </span>
+                )}
                 {callerCountry && (
                   <span className="text-[11px] font-medium text-[#4B5563]">
                     {callerCountry.flag} {callerCountry.name}
@@ -170,12 +188,16 @@ export const HostAlertBanner: React.FC<HostAlertBannerProps> = ({ onOpenFriends 
               className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F4F6F9] border border-[#E5E7EB] hover:border-[#1A73E8] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <Users className="w-3.5 h-3.5 text-[#1A73E8]" />
-              <span>Open Friends</span>
+              <span>{isHostInvite ? 'Open App' : 'Open Friends'}</span>
             </button>
             <button
               type="button"
               onClick={() => void dismissIncomingAlert(incomingCallAlert.id)}
-              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap ${
+                isHostInvite
+                  ? 'bg-[#25D366] hover:bg-[#1EBE5D]'
+                  : 'bg-[#1A73E8] hover:bg-[#1557B0]'
+              }`}
             >
               <Check className="w-3.5 h-3.5" />
               <span>Acknowledge</span>

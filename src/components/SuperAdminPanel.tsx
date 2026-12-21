@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Ban,
   Check,
   CheckCircle2,
@@ -9,6 +10,7 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  Trash2,
   Video,
   VideoOff,
   X,
@@ -42,8 +44,17 @@ export const SuperAdminPanel: React.FC = () => {
     adminUpdateHostStatus,
     adminResolvePayout,
     adminResolvePaymentRequest,
+    adminResetAllTestData,
   } = useTopG();
   const [verifyingAdmin, setVerifyingAdmin] = useState(false);
+
+  // Reset All Users & Test Data modal state
+  const [resetModalOpen, setResetModalOpen] = useState(false);
+  const [resettingData, setResettingData] = useState(false);
+
+  // All Members (Boys & Girls) Directory filter state
+  const [memberSearch, setMemberSearch] = useState('');
+  const [memberGenderFilter, setMemberGenderFilter] = useState<'all' | 'Female' | 'Male'>('all');
 
   // Payment Verification queue state
   const [paymentFilter, setPaymentFilter] = useState<'pending' | 'all'>('pending');
@@ -130,6 +141,26 @@ export const SuperAdminPanel: React.FC = () => {
   }, [pricing]);
 
   const isAuthorizedAdmin = isSuperAdminAccount(currentUser);
+
+  const filteredMembers = useMemo(() => {
+    const q = memberSearch.trim().toLowerCase();
+    const digitsQ = q.replace(/\D/g, '');
+    return allUsers.filter((u) => {
+      if (memberGenderFilter !== 'all' && u.gender !== memberGenderFilter) return false;
+      if (!q) return true;
+      const meta = COUNTRIES[u.countryCode] ?? COUNTRIES.IN;
+      const fullMobile = u.mobile ? `${u.dialCode || meta.dialCode} ${u.mobile}` : '';
+      return (
+        (u.name || '').toLowerCase().includes(q) ||
+        (u.specialId || '').toLowerCase().includes(q) ||
+        (u.guestId || '').toLowerCase().includes(q) ||
+        u.gender.toLowerCase().includes(q) ||
+        meta.name.toLowerCase().includes(q) ||
+        fullMobile.toLowerCase().includes(q) ||
+        (digitsQ.length >= 2 && (u.mobile || '').includes(digitsQ))
+      );
+    });
+  }, [allUsers, memberSearch, memberGenderFilter]);
 
   const searchResults = useMemo(() => {
     const q = hostSearch.trim().toLowerCase();
@@ -485,23 +516,89 @@ export const SuperAdminPanel: React.FC = () => {
             Payment verification, pricing controls, Host KYC lookup &amp; payout approvals
           </p>
         </div>
-        <div className="text-xs font-medium text-[#4B5563] tabular-nums">
-          Total Users:{' '}
-          <strong className="text-[#111827] font-mono-tabular">
-            {allUsers.length.toLocaleString('en-IN')}
-          </strong>
-          {' · '}
-          Girls/Hosts:{' '}
-          <strong className="text-[#111827] font-mono-tabular">
-            {hosts.length.toLocaleString('en-IN')}
-          </strong>
-          {' · '}
-          Online:{' '}
-          <strong className="text-[#15803D] font-mono-tabular">
-            {onlineHostsCount.toLocaleString('en-IN')}
-          </strong>
+        <div className="flex flex-col sm:items-end gap-2">
+          <div className="text-xs font-medium text-[#4B5563] tabular-nums">
+            Total Users:{' '}
+            <strong className="text-[#111827] font-mono-tabular">
+              {allUsers.length.toLocaleString('en-IN')}
+            </strong>
+            {' · '}
+            Girls/Hosts:{' '}
+            <strong className="text-[#111827] font-mono-tabular">
+              {hosts.length.toLocaleString('en-IN')}
+            </strong>
+            {' · '}
+            Online:{' '}
+            <strong className="text-[#15803D] font-mono-tabular">
+              {onlineHostsCount.toLocaleString('en-IN')}
+            </strong>
+          </div>
+          <button
+            type="button"
+            onClick={() => setResetModalOpen(true)}
+            disabled={!cloudSynced || resettingData}
+            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] hover:bg-[#FEE2E2] text-[#DC2626] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-50"
+          >
+            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+            <span>Reset All Users &amp; Test Data</span>
+          </button>
         </div>
       </section>
+
+      {/* In-App Confirmation Modal for Reset All Users & Test Data */}
+      {resetModalOpen && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Confirm reset all users and test data"
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-4 shadow-xl">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#FEF2F2] border border-[#FECACA] flex items-center justify-center text-[#DC2626] shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-[#111827]">
+                  Reset All Users &amp; Test Data?
+                </h3>
+                <p className="mt-1 text-xs text-[#4B5563]">
+                  This will permanently delete all old test documents from Cloud Firestore across{' '}
+                  <strong>users</strong>, <strong>userAuth</strong>, <strong>call_alerts</strong>,{' '}
+                  <strong>payment_requests</strong>, and <strong>host_payouts</strong> (plus legacy
+                  test records) so every user and host can register fresh from scratch.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={resettingData}
+                onClick={() => setResetModalOpen(false)}
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-[#E5E7EB] bg-white hover:bg-[#F4F6F9] text-xs font-semibold text-[#111827] disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={resettingData}
+                onClick={() => {
+                  setResettingData(true);
+                  void adminResetAllTestData().finally(() => {
+                    setResettingData(false);
+                    setResetModalOpen(false);
+                  });
+                }}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+              >
+                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                <span>{resettingData ? 'Deleting...' : 'Confirm Reset'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {!cloudSynced && (
         <section className="rounded-2xl bg-[#FEF7E0] border border-[#FDE68A] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -525,93 +622,196 @@ export const SuperAdminPanel: React.FC = () => {
         </section>
       )}
 
-      {/* Live Cloud Firestore Users Directory (All Countries) */}
-      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#E5E7EB]">
+      {/* Live Cloud Firestore Members Directory (Both Boys & Girls with Mobile Numbers) */}
+      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E5E7EB]">
           <div>
             <h3 className="text-base font-bold text-[#111827]">
-              All Registered Users (Cloud Firestore)
+              All Registered Members &amp; Mobile Numbers
             </h3>
             <p className="text-xs text-[#4B5563]">
-              Real-time directory of Mobile, Guest, and Google accounts from every country.
+              Real-time directory of both Female Hosts and Male Users with Country Code, Special ID, and Registered Mobile Number.
             </p>
           </div>
-          <span className="text-xs font-semibold text-[#1A73E8] font-mono-tabular whitespace-nowrap">
-            {allUsers.length} synced
-          </span>
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F4F6F9] border border-[#E5E7EB] self-start sm:self-auto shrink-0">
+            {(
+              [
+                { id: 'all', label: `All (${allUsers.length})` },
+                {
+                  id: 'Female',
+                  label: `Girls (${allUsers.filter((u) => u.gender === 'Female').length})`,
+                },
+                {
+                  id: 'Male',
+                  label: `Boys (${allUsers.filter((u) => u.gender === 'Male').length})`,
+                },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setMemberGenderFilter(opt.id)}
+                className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                  memberGenderFilter === opt.id
+                    ? 'bg-white text-[#1A73E8] border border-[#E5E7EB]'
+                    : 'text-[#4B5563]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        {allUsers.length === 0 ? (
+        <div className="flex items-center border border-[#E5E7EB] rounded-xl px-3 bg-[#F9FAFB] focus-within:bg-white focus-within:border-[#1A73E8]">
+          <Search className="w-4 h-4 text-[#1A73E8] mr-2 shrink-0" />
+          <input
+            type="search"
+            value={memberSearch}
+            onChange={(e) => setMemberSearch(e.target.value)}
+            placeholder="Search by Full Name, Mobile Number, Special ID, Country, or Guest ID..."
+            className="w-full py-2.5 text-sm text-[#111827] bg-transparent placeholder-[#9CA3AF] focus:outline-none"
+          />
+          {memberSearch && (
+            <button
+              type="button"
+              onClick={() => setMemberSearch('')}
+              className="text-xs font-semibold text-[#1A73E8] pl-2 shrink-0"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+
+        {filteredMembers.length === 0 ? (
           <div className="py-6 text-center border border-dashed border-[#E5E7EB] rounded-xl bg-[#F9FAFB] text-xs text-[#6B7280]">
             {cloudSynced
-              ? 'No users registered in Cloud Firestore yet.'
-              : 'Verify Admin with Google above to load Male and Guest accounts across all countries.'}
+              ? allUsers.length === 0
+                ? 'No users registered in Cloud Firestore yet.'
+                : 'No members match your search or gender filter.'
+              : 'Verify Admin with Google above to load all Boys, Girls, and Registered Mobile Numbers.'}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-[#E5E7EB] text-[#6B7280]">
-                  <th className="py-2 pr-3 font-semibold">User</th>
-                  <th className="py-2 px-3 font-semibold">Country</th>
-                  <th className="py-2 px-3 font-semibold">Gender / ID</th>
-                  <th className="py-2 px-3 font-semibold">Auth</th>
-                  <th className="py-2 pl-3 font-semibold text-right">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#F3F4F6]">
-                {allUsers.slice(0, 50).map((u) => {
-                  const meta = COUNTRIES[u.countryCode] ?? COUNTRIES.IN;
-                  const authLabel =
-                    u.authProvider === 'google'
-                      ? 'Google'
-                      : u.authProvider === 'guest' || u.isGuest
-                        ? 'Guest'
-                        : 'Mobile';
-                  return (
-                    <tr key={u.uid}>
-                      <td className="py-2.5 pr-3">
-                        <p className="font-semibold text-[#111827] truncate max-w-[160px]">
+          <>
+            {/* Mobile Stacked Cards (< md) */}
+            <div className="md:hidden space-y-2.5">
+              {filteredMembers.slice(0, 100).map((u) => {
+                const meta = COUNTRIES[u.countryCode] ?? COUNTRIES.IN;
+                const dial = u.dialCode || meta.dialCode;
+                const mobileDisplay = u.mobile
+                  ? `${dial} ${u.mobile}`
+                  : u.guestId
+                    ? u.guestId
+                    : 'Google Sign-In';
+                return (
+                  <div
+                    key={u.uid}
+                    className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3 text-xs space-y-1.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-bold text-[#111827] truncate">
                           {u.name || u.guestId || 'New User'}
                         </p>
-                        <p className="text-[10px] font-mono-tabular text-[#6B7280] truncate max-w-[160px]">
-                          {u.city || meta.name}
+                        <p className="text-[11px] text-[#4B5563]">
+                          <span className="font-semibold">{u.gender}</span>
+                          {u.specialId && (
+                            <span className="ml-1.5 font-mono-tabular font-semibold text-[#1A73E8]">
+                              {u.specialId}
+                            </span>
+                          )}
                         </p>
-                      </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap font-medium text-[#111827]">
-                        <span aria-hidden="true">{meta.flag}</span> {meta.name}{' '}
-                        <span className="font-mono-tabular text-[#6B7280]">({meta.dialCode})</span>
-                      </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        <span className="font-semibold text-[#374151]">{u.gender}</span>
-                        {u.specialId && (
-                          <span className="ml-1.5 font-mono-tabular text-[#1A73E8] font-semibold">
-                            {u.specialId}
+                      </div>
+                      <span
+                        className={
+                          u.isBanned
+                            ? 'text-[#DC2626] font-semibold shrink-0'
+                            : u.isOnline
+                              ? 'text-[#15803D] font-semibold shrink-0'
+                              : 'text-[#6B7280] shrink-0'
+                        }
+                      >
+                        {u.isBanned ? 'Banned' : u.isOnline ? 'Online' : 'Offline'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#E5E7EB]">
+                      <span className="font-medium text-[#374151]">
+                        {meta.flag} {meta.name}
+                      </span>
+                      <span className="font-mono-tabular font-bold text-[#111827]">
+                        {mobileDisplay}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Table (md+) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#E5E7EB] text-[#6B7280]">
+                    <th className="py-2 pr-3 font-semibold">Full Name</th>
+                    <th className="py-2 px-3 font-semibold">Gender / Special ID</th>
+                    <th className="py-2 px-3 font-semibold">Country</th>
+                    <th className="py-2 px-3 font-semibold">Registered Mobile Number</th>
+                    <th className="py-2 pl-3 font-semibold text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F3F4F6]">
+                  {filteredMembers.slice(0, 100).map((u) => {
+                    const meta = COUNTRIES[u.countryCode] ?? COUNTRIES.IN;
+                    const dial = u.dialCode || meta.dialCode;
+                    const mobileDisplay = u.mobile
+                      ? `${dial} ${u.mobile}`
+                      : u.guestId
+                        ? `${u.guestId} (Guest)`
+                        : 'Google Sign-In';
+                    return (
+                      <tr key={u.uid}>
+                        <td className="py-2.5 pr-3">
+                          <p className="font-semibold text-[#111827] truncate max-w-[180px]">
+                            {u.name || u.guestId || 'New User'}
+                          </p>
+                          <p className="text-[10px] text-[#6B7280] truncate max-w-[180px]">
+                            {u.age} yrs · {u.city || meta.name}
+                          </p>
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span className="font-semibold text-[#374151]">{u.gender}</span>
+                          {u.specialId && (
+                            <span className="ml-1.5 font-mono-tabular text-[#1A73E8] font-semibold">
+                              {u.specialId}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap font-medium text-[#111827]">
+                          <span aria-hidden="true">{meta.flag}</span> {meta.name}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap font-mono-tabular font-bold text-[#111827]">
+                          {mobileDisplay}
+                        </td>
+                        <td className="py-2.5 pl-3 text-right whitespace-nowrap">
+                          <span
+                            className={
+                              u.isBanned
+                                ? 'text-[#DC2626] font-semibold'
+                                : u.isOnline
+                                  ? 'text-[#15803D] font-semibold'
+                                  : 'text-[#6B7280]'
+                            }
+                          >
+                            {u.isBanned ? 'Banned' : u.isOnline ? 'Online' : 'Offline'}
                           </span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap text-[#4B5563] font-medium">
-                        {authLabel}
-                      </td>
-                      <td className="py-2.5 pl-3 text-right whitespace-nowrap">
-                        <span
-                          className={
-                            u.isBanned
-                              ? 'text-[#DC2626] font-semibold'
-                              : u.isOnline
-                                ? 'text-[#15803D] font-semibold'
-                                : 'text-[#6B7280]'
-                          }
-                        >
-                          {u.isBanned ? 'Banned' : u.isOnline ? 'Online' : 'Offline'}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
 

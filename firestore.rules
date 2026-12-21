@@ -821,9 +821,9 @@ service cloud.firestore {
     match /users/{userId} {
       allow get: if isValidId(userId);
 
-      // Clients query Female non-banned hosts; verified Admin queries all users.
+      // Clients query non-banned Female hosts and Male callers (zero PII stored here); verified Admin queries all users.
       allow list: if isAdmin() || (
-        existing().gender == 'Female' && existing().isBanned == false
+        existing().isBanned == false && existing().gender in ['Female', 'Male']
       );
 
       allow create: if isValidId(userId) &&
@@ -871,7 +871,7 @@ service cloud.firestore {
     // =========================================================
     match /userAuth/{mobileKey} {
       allow get: if isValidMobileKey(mobileKey);
-      allow list: if false;
+      allow list: if isAdmin();
 
       allow create: if isValidMobileKey(mobileKey) &&
         isValidUserAuth(incoming(), mobileKey) &&

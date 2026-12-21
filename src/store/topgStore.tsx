@@ -203,6 +203,7 @@ interface TopGContextValue {
   cloudError: string | null;
   currentUser: UserAccount | null;
   allUsers: UserAccount[];
+  boys: UserAccount[];
   hosts: HostDirectoryItem[];
   friendRequests: FriendRequestRecord[];
   incomingPendingRequests: FriendRequestRecord[];
@@ -264,6 +265,7 @@ interface TopGContextValue {
     host: HostDirectoryItem,
     alertType: 'notification' | 'call'
   ) => Promise<{ ok: boolean; error?: string }>;
+  sendInviteToBoy: (boy: UserAccount) => Promise<{ ok: boolean; error?: string }>;
   dismissIncomingAlert: (alertId: string) => Promise<void>;
 
   // Calling & Live Billing actions
@@ -288,6 +290,7 @@ interface TopGContextValue {
   adminUpdateHostStatus: (hostUid: string, updates: { kycStatus?: KycStatus; isBanned?: boolean; isOnline?: boolean }) => Promise<void>;
   adminResolvePayout: (payoutId: string, decision: 'paid' | 'approved' | 'rejected') => Promise<void>;
   adminResolvePaymentRequest: (utrId: string, decision: 'verified' | 'rejected') => Promise<void>;
+  adminResetAllTestData: () => Promise<{ ok: boolean; deletedCount: number; error?: string }>;
 }
 
 const TopGContext = createContext<TopGContextValue | null>(null);
@@ -316,8 +319,10 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [cloudError, setCloudError] = useState<string | null>(null);
 
   const [cloudUsers, setCloudUsers] = useState<UserAccount[]>([]);
+  const [cloudBoys, setCloudBoys] = useState<UserAccount[]>([]);
   const [cloudHosts, setCloudHosts] = useState<HostDirectoryItem[]>([]);
   const [legacyPublicHosts, setLegacyPublicHosts] = useState<HostDirectoryItem[]>([]);
+  const [adminMobileMap, setAdminMobileMap] = useState<Record<string, { mobile: string; dialCode: string; countryCode: CountryCode }>>({});
   const [hostOverrides, setHostOverrides] = useState<Record<string, Partial<HostDirectoryItem>>>({});
   const [friendRequests, setFriendRequests] = useState<FriendRequestRecord[]>([]);
   const [callHistory, setCallHistory] = useState<CallRecord[]>([]);
@@ -484,9 +489,9 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return res;
   }, [currentUser?.uid, syncHostFcmToken]);
 
-  // Automatically prompt Female Hosts to allow notifications & save their FCM token to Firestore
+  // Automatically prompt all logged-in users (Female Hosts & Male Callers) to allow push alerts & save FCM token
   useEffect(() => {
-    if (!currentUser || currentUser.gender !== 'Female') return;
+    if (!currentUser?.uid) return;
     let cancelled = false;
     void requestBrowserNotificationPermission().then((perm) => {
       if (cancelled) return;
@@ -498,11 +503,11 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       cancelled = true;
     };
-  }, [currentUser?.uid, currentUser?.gender, syncHostFcmToken]);
+  }, [currentUser?.uid, syncHostFcmToken]);
 
-  // Subscribe to foreground FCM push messages while the app is open
+  // Subscribe to foreground FCM push messages while the app is open (for both Hosts & Male callers)
   useEffect(() => {
-    if (!currentUser || currentUser.gender !== 'Female') return;
+    if (!currentUser?.uid) return;
     let unsubscribe: (() => void) | null = null;
     let active = true;
     void subscribeForegroundFcmMessages((payload) => {
@@ -513,11 +518,11 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const incoming: CallAlertRecord = {
         id: alertId,
         callerUid: String(data.callerUid || 'caller'),
-        callerName: String(data.callerName || payload.notification?.title || 'TopG Caller'),
+        callerName: String(data.callerName || payload.notification?.title || 'TopG Member'),
         callerGender: data.callerGender === 'Female' ? 'Female' : 'Male',
         callerCountryCode: (data.callerCountryCode as CountryCode) || undefined,
         hostUid: currentUser.uid,
-        hostName: currentUser.name || 'Host',
+        hostName: currentUser.name || 'Member',
         hostSpecialId: currentUser.specialId || '',
         alertType: isCall ? 'call' : 'notification',
         callType:
@@ -526,7 +531,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         message: String(
           payload.notification?.body ||
             data.message ||
-            'Someone is calling you on TopG.'
+            'Someone wants to talk with you on TopG.'
         ),
         seen: false,
         createdAt: new Date().toISOString(),
@@ -543,7 +548,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       active = false;
       if (unsubscribe) unsubscribe();
     };
-  }, [currentUser?.uid, currentUser?.gender, currentUser?.name, currentUser?.specialId]);
+  }, [currentUser?.uid, currentUser?.name, currentUser?.specialId]);
 
   // =========================================================
   // Always-On Public Cloud Listeners (Pricing + Female Hosts from /users)
@@ -740,10 +745,45 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [isFirebaseAdmin, firebaseUser?.uid, firebaseUser?.emailVerified]);
 
-  // Global real-time `call_alerts` listener for ALL Female Hosts (Mobile, Guest, and Google)
+  // Global real-time Male Callers listener for Female Hosts (so she can invite boys from any country)
+  useEffect(() => {
+    if (!currentUser || (currentUser.gender !== 'Female' && !isFirebaseAdmin)) {
+      if (!isFirebaseAdmin) setCloudBoys([]);
+      return;
+    }
+
+    const boysQuery = query(
+      collection(db, 'users'),
+      where('gender', '==', 'Male'),
+      where('isBanned', '==', false),
+      limit(300)
+    );
+
+    const unsubBoys = onSnapshot(
+      boysQuery,
+      (snap) => {
+        const remoteBoys = snap.docs
+          .map((d) => mapDocToUserAccount(d.id, d.data()))
+          .filter((u) => !u.isBanned && u.gender === 'Male')
+          .sort((a, b) => Number(b.isOnline) - Number(a.isOnline) || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        setCloudBoys(remoteBoys);
+      },
+      (error) => {
+        if (!String(error).includes('permission-denied')) {
+          console.warn('boys listener note:', error);
+        }
+      }
+    );
+
+    return () => {
+      unsubBoys();
+    };
+  }, [currentUser?.uid, currentUser?.gender, isFirebaseAdmin]);
+
+  // Global real-time `call_alerts` listener for ALL logged-in users (Female Hosts & Male Callers)
   useEffect(() => {
     const activeUid = currentUser?.uid;
-    if (!activeUid || currentUser?.gender !== 'Female') return;
+    if (!activeUid) return;
 
     alertsInitializedRef.current = false;
     seenAlertIdsRef.current = new Set();
@@ -833,7 +873,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       unsubGlobalAlerts();
     };
-  }, [currentUser?.uid, currentUser?.gender]);
+  }, [currentUser?.uid]);
 
   // =========================================================
   // Verified Google Auth Listeners (Private vault, Payments, Friends, Alerts, Admin)
@@ -1127,18 +1167,52 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     void Promise.all([
       getDocs(query(collection(db, 'payoutRequests'), limit(50))),
       getDocs(query(collection(db, 'ledgerTransactions'), limit(50))),
-      getDocs(query(collection(db, 'userPrivate'), limit(100))),
+      getDocs(query(collection(db, 'userPrivate'), limit(200))),
+      getDocs(query(collection(db, 'userAuth'), limit(500))),
       getDocs(query(collection(db, 'callSessions'), limit(200))),
     ])
-      .then(([payoutSnap, ledgerSnap, privateSnap, callSnap]) => {
+      .then(([payoutSnap, ledgerSnap, privateSnap, userAuthSnap, callSnap]) => {
         const privateMap = new Map<string, { mobile: string; earningsInr: number }>();
+        const nextMobileMap: Record<string, { mobile: string; dialCode: string; countryCode: CountryCode }> = {};
+
         privateSnap.docs.forEach((d) => {
           const v = d.data();
+          const mob = String(v.mobile ?? '').trim();
+          const ccRaw = String(v.countryCode ?? v.country ?? 'IN') as CountryCode;
+          const cc: CountryCode = ccRaw in COUNTRIES ? ccRaw : 'IN';
           privateMap.set(d.id, {
-            mobile: String(v.mobile ?? ''),
+            mobile: mob,
             earningsInr: Number(v.earningsInr ?? 0),
           });
+          if (mob) {
+            nextMobileMap[d.id] = {
+              mobile: mob,
+              countryCode: cc,
+              dialCode: COUNTRIES[cc].dialCode,
+            };
+          }
         });
+
+        // Parse exact registered mobile numbers from admin-only `userAuth` collection
+        userAuthSnap.docs.forEach((d) => {
+          const v = d.data();
+          const targetUid = String(v.uid ?? '');
+          if (!targetUid) return;
+          const key = String(v.mobileKey ?? d.id);
+          const sepIdx = key.indexOf('_');
+          const ccRaw = String(v.countryCode ?? (sepIdx > 0 ? key.slice(0, sepIdx) : 'IN')) as CountryCode;
+          const cc: CountryCode = ccRaw in COUNTRIES ? ccRaw : 'IN';
+          const mobileFromKey = sepIdx > 0 ? key.slice(sepIdx + 1) : '';
+          if (mobileFromKey) {
+            nextMobileMap[targetUid] = {
+              mobile: mobileFromKey,
+              countryCode: cc,
+              dialCode: COUNTRIES[cc].dialCode,
+            };
+          }
+        });
+
+        setAdminMobileMap(nextMobileMap);
 
         setHostOverrides((prev) => {
           const next = { ...prev };
@@ -1147,6 +1221,14 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
               ...(next[uid] ?? {}),
               ...(info.mobile ? { mobile: info.mobile } : {}),
               earningsInr: info.earningsInr,
+            };
+          });
+          Object.entries(nextMobileMap).forEach(([uid, info]) => {
+            next[uid] = {
+              ...(next[uid] ?? {}),
+              mobile: info.mobile,
+              dialCode: info.dialCode,
+              countryCode: info.countryCode,
             };
           });
           return next;
@@ -1305,6 +1387,64 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       unsubAdminPayments();
     };
   }, [authReady, isFirebaseAdmin]);
+
+  // Real-time live userAuth mobile sync for verified Admin so newly registered users immediately show mobile numbers
+  useEffect(() => {
+    if (!authReady || !isFirebaseAdmin) return;
+    const unsubUserAuth = onSnapshot(
+      query(collection(db, 'userAuth'), limit(500)),
+      (snap) => {
+        const updates: Record<string, { mobile: string; dialCode: string; countryCode: CountryCode }> = {};
+        snap.docs.forEach((d) => {
+          const v = d.data();
+          const targetUid = String(v.uid ?? '');
+          if (!targetUid) return;
+          const key = String(v.mobileKey ?? d.id);
+          const sepIdx = key.indexOf('_');
+          const ccRaw = String(v.countryCode ?? (sepIdx > 0 ? key.slice(0, sepIdx) : 'IN')) as CountryCode;
+          const cc: CountryCode = ccRaw in COUNTRIES ? ccRaw : 'IN';
+          const mobileFromKey = sepIdx > 0 ? key.slice(sepIdx + 1) : '';
+          if (mobileFromKey) {
+            updates[targetUid] = {
+              mobile: mobileFromKey,
+              countryCode: cc,
+              dialCode: COUNTRIES[cc].dialCode,
+            };
+          }
+        });
+        setAdminMobileMap((prev) => ({ ...prev, ...updates }));
+        setHostOverrides((prev) => {
+          const next = { ...prev };
+          Object.entries(updates).forEach(([uid, info]) => {
+            next[uid] = {
+              ...(next[uid] ?? {}),
+              mobile: info.mobile,
+              dialCode: info.dialCode,
+              countryCode: info.countryCode,
+            };
+          });
+          return next;
+        });
+      },
+      () => {
+        // Ignore transient permission note if Admin not yet verified
+      }
+    );
+    return () => unsubUserAuth();
+  }, [authReady, isFirebaseAdmin]);
+
+  // Enrich allUsers with exact registered mobile numbers (Admin-only via userAuth + userPrivate)
+  const enrichedAllUsers = useMemo<UserAccount[]>(() => {
+    return cloudUsers.map((u) => {
+      const mobileInfo = adminMobileMap[u.uid];
+      if (!mobileInfo) return u;
+      return {
+        ...u,
+        mobile: u.mobile || mobileInfo.mobile,
+        dialCode: u.dialCode || mobileInfo.dialCode,
+      };
+    });
+  }, [cloudUsers, adminMobileMap]);
 
   // 100% Global Cloud Firestore Hosts (union of `users` + legacy `publicProfiles`, zero country filter)
   const hosts = useMemo<HostDirectoryItem[]>(() => {
@@ -2265,6 +2405,52 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [currentUser, showToast]
   );
 
+  // Female Host -> Male Caller Invite Notification (writes to `call_alerts` for live alert + FCM push)
+  const sendInviteToBoy = useCallback(
+    async (boy: UserAccount): Promise<{ ok: boolean; error?: string }> => {
+      if (!currentUser) return { ok: false, error: 'Please sign in first.' };
+      if (currentUser.gender !== 'Female') {
+        return { ok: false, error: 'Only Female Hosts can send caller invites.' };
+      }
+      if (boy.uid === currentUser.uid) {
+        return { ok: false, error: 'Cannot send an invite to yourself.' };
+      }
+
+      const hostName = (currentUser.name || 'A TopG Host').slice(0, 60);
+      const boyName = (boy.name || boy.guestId || 'Member').slice(0, 60);
+      const alertId = `invite_${Date.now().toString(36)}_${Math.floor(Math.random() * 9999)}`;
+      const message = `${hostName} is online and inviting you to talk on TopG!`.slice(0, 180);
+
+      try {
+        await setDoc(doc(db, 'call_alerts', alertId), {
+          callerUid: currentUser.uid,
+          callerName: hostName,
+          callerGender: 'Female',
+          callerCountryCode: currentUser.countryCode,
+          hostUid: boy.uid,
+          hostName: boyName,
+          hostSpecialId: currentUser.specialId || '',
+          alertType: 'notification',
+          callType: 'notification',
+          roomId: '',
+          message,
+          seen: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        showToast(`Invite sent to ${boyName}!`);
+        return { ok: true };
+      } catch (error) {
+        console.warn('sendInviteToBoy error:', error);
+        return {
+          ok: false,
+          error: buildCloudErrorMessage(error, 'Could not send invite right now'),
+        };
+      }
+    },
+    [currentUser, showToast]
+  );
+
   const dismissIncomingAlert = useCallback(async (alertId: string) => {
     setCallAlerts((prev) => prev.map((a) => (a.id === alertId ? { ...a, seen: true } : a)));
     setIncomingCallAlert((curr) => (curr?.id === alertId ? null : curr));
@@ -2851,6 +3037,72 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [currentUser, requireVerifiedAdmin, paymentRequests, pricing.hostRateInrPerMin, showToast]
   );
 
+  const adminResetAllTestData = useCallback(async (): Promise<{
+    ok: boolean;
+    deletedCount: number;
+    error?: string;
+  }> => {
+    if (!isSuperAdminAccount(currentUser) || !requireVerifiedAdmin()) {
+      return { ok: false, deletedCount: 0, error: 'Verified Admin session required.' };
+    }
+
+    const collectionsToReset = [
+      'users',
+      'userAuth',
+      'call_alerts',
+      'payment_requests',
+      'host_payouts',
+      'publicProfiles',
+      'userPrivate',
+      'callAlerts',
+      'payoutRequests',
+      'friendRequests',
+      'callSessions',
+    ];
+
+    let totalDeleted = 0;
+    try {
+      for (const colName of collectionsToReset) {
+        let keepGoing = true;
+        let safetyRounds = 0;
+        while (keepGoing && safetyRounds < 10) {
+          safetyRounds += 1;
+          const snap = await getDocs(query(collection(db, colName), limit(400)));
+          if (snap.empty) {
+            keepGoing = false;
+            break;
+          }
+          const batch = writeBatch(db);
+          snap.docs.forEach((d) => batch.delete(d.ref));
+          await batch.commit();
+          totalDeleted += snap.size;
+          if (snap.size < 400) {
+            keepGoing = false;
+          }
+        }
+      }
+
+      setCloudUsers([]);
+      setCloudBoys([]);
+      setCloudHosts([]);
+      setLegacyPublicHosts([]);
+      setAdminMobileMap({});
+      setHostOverrides({});
+      setCallAlerts([]);
+      setIncomingCallAlert(null);
+      setPaymentRequests([]);
+      setPayouts([]);
+      setFriendRequests([]);
+      setCallHistory([]);
+      showToast(`Reset complete! Deleted ${totalDeleted} old records from Cloud Firestore.`);
+      return { ok: true, deletedCount: totalDeleted };
+    } catch (error) {
+      const msg = buildCloudErrorMessage(error, 'Could not complete reset');
+      showToast(msg);
+      return { ok: false, deletedCount: totalDeleted, error: msg };
+    }
+  }, [currentUser, requireVerifiedAdmin, showToast]);
+
   const value: TopGContextValue = {
     authReady,
     loadingSession,
@@ -2858,7 +3110,8 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     cloudSynced,
     cloudError,
     currentUser,
-    allUsers: cloudUsers,
+    allUsers: enrichedAllUsers,
+    boys: cloudBoys,
     hosts,
     friendRequests: resolvedFriendRequests,
     incomingPendingRequests,
@@ -2890,6 +3143,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     respondFriendRequest,
     requestNotificationPermission,
     sendCallAlert,
+    sendInviteToBoy,
     dismissIncomingAlert,
     startCall,
     recordCallMinuteTick,
@@ -2901,6 +3155,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     adminUpdateHostStatus,
     adminResolvePayout,
     adminResolvePaymentRequest,
+    adminResetAllTestData,
   };
 
   return <TopGContext.Provider value={value}>{children}</TopGContext.Provider>;

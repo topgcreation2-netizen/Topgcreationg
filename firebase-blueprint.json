@@ -910,7 +910,7 @@
     },
     "UserAuthCredential": {
       "title": "UserAuthCredential",
-      "description": "Hashed mobile login lookup record keyed by COUNTRY_MOBILE (get-only, list disabled).",
+      "description": "Hashed mobile login lookup record keyed by COUNTRY_MOBILE (get for login, list strictly for verified Admin).",
       "type": "object",
       "properties": {
         "mobileKey": {
@@ -1090,7 +1090,7 @@
     },
     "/userAuth/{mobileKey}": {
       "schema": { "$ref": "#/entities/UserAuthCredential" },
-      "description": "Get-only hashed mobile login credential lookup keyed by COUNTRY_MOBILE."
+      "description": "Hashed mobile login credential lookup keyed by COUNTRY_MOBILE (list strictly restricted to verified Admin)."
     },
     "/call_alerts/{alertId}": {
       "schema": { "$ref": "#/entities/LiveCallAlert" },

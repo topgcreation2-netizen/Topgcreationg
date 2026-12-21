@@ -1,29 +1,68 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Bell,
   Check,
   Copy,
+  Globe,
   IndianRupee,
   PhoneCall,
   Power,
+  Search,
   Share2,
   ShieldCheck,
   Wallet,
   X,
 } from 'lucide-react';
 import { useTopG } from '../store/topgStore';
-import { formatInr } from '../utils/pricing';
+import type { UserAccount } from '../types';
+import { COUNTRIES, formatInr } from '../utils/pricing';
 import { formatPaymentTimestamp } from '../utils/time';
 import { HostAvatar } from './HostAvatar';
+
+type BoyCountryFilter =
+  | 'ALL'
+  | 'IN'
+  | 'SA'
+  | 'AE'
+  | 'QA'
+  | 'US'
+  | 'CA'
+  | 'GB'
+  | 'EU'
+  | 'PH'
+  | 'BR'
+  | 'EG'
+  | 'NG'
+  | 'TZ';
+
+const BOY_COUNTRY_FILTER_OPTIONS: { value: BoyCountryFilter; label: string }[] = [
+  { value: 'ALL', label: 'All Countries' },
+  { value: 'IN', label: '🇮🇳 India' },
+  { value: 'SA', label: '🇸🇦 Saudi Arabia' },
+  { value: 'AE', label: '🇦🇪 UAE' },
+  { value: 'QA', label: '🇶🇦 Qatar' },
+  { value: 'US', label: '🇺🇸 USA' },
+  { value: 'CA', label: '🇨🇦 Canada' },
+  { value: 'GB', label: '🇬🇧 UK' },
+  { value: 'EU', label: '🇪🇺 Europe (Germany / France)' },
+  { value: 'PH', label: '🇵🇭 Philippines' },
+  { value: 'BR', label: '🇧🇷 Brazil' },
+  { value: 'EG', label: '🇪🇬 Egypt' },
+  { value: 'NG', label: '🇳🇬 Nigeria' },
+  { value: 'TZ', label: '🇹🇿 Tanzania' },
+];
 
 export const HostDashboard: React.FC = () => {
   const {
     currentUser,
+    boys,
     pricing,
     incomingPendingRequests,
     callHistory,
     payouts,
     toggleHostDuty,
     respondFriendRequest,
+    sendInviteToBoy,
     requestUpiPayout,
     showToast,
   } = useTopG();
@@ -35,6 +74,55 @@ export const HostDashboard: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  // Explore Boys / Callers state
+  const [boyCountryFilter, setBoyCountryFilter] = useState<BoyCountryFilter>('ALL');
+  const [boySearch, setBoySearch] = useState('');
+  const [sendingInviteUid, setSendingInviteUid] = useState<string | null>(null);
+  const [sentInviteMap, setSentInviteMap] = useState<Record<string, boolean>>({});
+
+  const filteredBoys = useMemo(() => {
+    const q = boySearch.trim().toLowerCase();
+    return boys.filter((b) => {
+      if (currentUser && b.uid === currentUser.uid) return false;
+      if (b.isBanned || b.gender !== 'Male') return false;
+      if (boyCountryFilter === 'EU') {
+        if (b.countryCode !== 'DE' && b.countryCode !== 'FR') return false;
+      } else if (boyCountryFilter !== 'ALL' && b.countryCode !== boyCountryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const meta = COUNTRIES[b.countryCode] ?? COUNTRIES.IN;
+      return (
+        (b.name || '').toLowerCase().includes(q) ||
+        (b.guestId || '').toLowerCase().includes(q) ||
+        (b.city || '').toLowerCase().includes(q) ||
+        meta.name.toLowerCase().includes(q)
+      );
+    });
+  }, [boys, currentUser, boyCountryFilter, boySearch]);
+
+  const handleSendInvite = async (boy: UserAccount) => {
+    if (sendingInviteUid === boy.uid || sentInviteMap[boy.uid]) return;
+    setSendingInviteUid(boy.uid);
+    try {
+      const res = await sendInviteToBoy(boy);
+      if (res.ok) {
+        setSentInviteMap((prev) => ({ ...prev, [boy.uid]: true }));
+        window.setTimeout(() => {
+          setSentInviteMap((prev) => {
+            const next = { ...prev };
+            delete next[boy.uid];
+            return next;
+          });
+        }, 12000);
+      } else if (res.error) {
+        showToast(res.error);
+      }
+    } finally {
+      setSendingInviteUid(null);
+    }
+  };
 
   const myCalls = useMemo(() => {
     if (!currentUser) return [];
@@ -235,6 +323,140 @@ export const HostDashboard: React.FC = () => {
             <p className="mt-0.5 text-xs text-[#6B7280]">Friend call permissions</p>
           </div>
         </div>
+      </section>
+
+      {/* Explore Boys / Callers Section with Country Filter & Send Invite Notification */}
+      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E5E7EB]">
+          <div>
+            <h3 className="text-base font-bold text-[#111827]">Explore Boys / Callers</h3>
+            <p className="text-xs text-[#4B5563] tabular-nums">
+              {filteredBoys.length} registered caller{filteredBoys.length === 1 ? '' : 's'} shown · Send an instant invite notification (100% free for Hosts)
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <Globe className="w-4 h-4 text-[#1A73E8] shrink-0" />
+            <label htmlFor="boy-country-filter" className="sr-only">
+              Filter boys by country
+            </label>
+            <select
+              id="boy-country-filter"
+              value={boyCountryFilter}
+              onChange={(e) => setBoyCountryFilter(e.target.value as BoyCountryFilter)}
+              className="min-h-[40px] px-3 py-1.5 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] text-xs font-semibold text-[#111827] focus:outline-none focus:border-[#1A73E8]"
+            >
+              {BOY_COUNTRY_FILTER_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="flex items-center border border-[#E5E7EB] rounded-xl px-3 bg-[#F9FAFB] focus-within:bg-white focus-within:border-[#1A73E8]">
+          <Search className="w-4 h-4 text-[#6B7280] mr-2 shrink-0" />
+          <input
+            type="search"
+            value={boySearch}
+            onChange={(e) => setBoySearch(e.target.value)}
+            placeholder="Search callers by Name, Country, or City..."
+            className="w-full py-2.5 text-sm text-[#111827] bg-transparent placeholder-[#9CA3AF] focus:outline-none"
+          />
+          {boySearch && (
+            <button
+              type="button"
+              onClick={() => setBoySearch('')}
+              className="text-xs font-semibold text-[#1A73E8] pl-2 whitespace-nowrap"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+
+        {filteredBoys.length === 0 ? (
+          <div className="py-8 text-center border border-dashed border-[#E5E7EB] rounded-xl bg-[#F9FAFB]">
+            <p className="text-sm font-semibold text-[#111827]">
+              No registered Male users found for this filter
+            </p>
+            <p className="mt-1 text-xs text-[#6B7280]">
+              Try switching to All Countries or wait for new callers to sign up.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+            {filteredBoys.map((boy) => {
+              const meta = COUNTRIES[boy.countryCode] ?? COUNTRIES.IN;
+              const displayName = boy.name || boy.guestId || 'TopG Caller';
+              const isSending = sendingInviteUid === boy.uid;
+              const isSent = Boolean(sentInviteMap[boy.uid]);
+
+              return (
+                <article
+                  key={boy.uid}
+                  className="bg-[#F9FAFB] border border-[#E5E7EB] rounded-2xl p-3.5 flex flex-col justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <HostAvatar
+                      name={displayName}
+                      photoUrl={boy.photoUrl}
+                      isOnline={boy.isOnline}
+                      size="md"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <h4 className="text-sm font-bold text-[#111827] truncate">
+                          {displayName}
+                        </h4>
+                        <span className="text-xs text-[#6B7280] shrink-0 tabular-nums">
+                          {boy.age} yrs
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex items-center flex-wrap gap-1.5 text-xs">
+                        <span className="font-medium text-[#374151]">
+                          {meta.flag} {meta.name}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold whitespace-nowrap ${
+                            boy.isOnline
+                              ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]'
+                              : 'bg-white border-[#E5E7EB] text-[#6B7280]'
+                          }`}
+                        >
+                          {boy.isOnline ? 'Online' : 'Offline'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isSending || isSent}
+                    onClick={() => void handleSendInvite(boy)}
+                    className={`w-full min-h-[40px] px-3 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-80 ${
+                      isSent
+                        ? 'bg-[#F0FDF4] border border-[#BBF7D0] text-[#15803D]'
+                        : 'bg-[#1A73E8] hover:bg-[#1557B0] text-white'
+                    }`}
+                  >
+                    {isSent ? (
+                      <>
+                        <Check className="w-4 h-4 shrink-0" />
+                        <span>Invite Sent</span>
+                      </>
+                    ) : (
+                      <>
+                        <Bell className="w-4 h-4 shrink-0" />
+                        <span>{isSending ? 'Sending Invite...' : 'Send Notification / Invite to Call'}</span>
+                      </>
+                    )}
+                  </button>
+                </article>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* Two-Column Grid: Withdraw to UPI + Friend Permission Manager */}
