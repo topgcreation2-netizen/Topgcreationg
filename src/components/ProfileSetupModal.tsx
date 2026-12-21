@@ -2,15 +2,17 @@ import React, { useState } from 'react';
 import { BadgeCheck, User } from 'lucide-react';
 import { useTopG } from '../store/topgStore';
 import type { Gender } from '../types';
+import { COUNTRIES } from '../utils/pricing';
 import { TopGLogo } from './TopGLogo';
 
 export const ProfileSetupModal: React.FC = () => {
   const { currentUser, completeProfileSetup } = useTopG();
+  const countryMeta = currentUser ? COUNTRIES[currentUser.countryCode] : COUNTRIES.IN;
   const [name, setName] = useState(currentUser?.name || '');
   const [age, setAge] = useState(String(currentUser?.age || 23));
   const [gender, setGender] = useState<Gender>(currentUser?.gender || 'Male');
-  const [city, setCity] = useState(currentUser?.city || 'Mumbai');
-  const [languages, setLanguages] = useState(currentUser?.languages || 'Hindi, English');
+  const [city, setCity] = useState(currentUser?.city || countryMeta.name);
+  const [languages, setLanguages] = useState(currentUser?.languages || 'English');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -39,6 +41,9 @@ export const ProfileSetupModal: React.FC = () => {
         city,
         languages,
       });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not save profile to Cloud Firestore.';
+      setError(msg);
     } finally {
       setSaving(false);
     }
@@ -114,7 +119,7 @@ export const ProfileSetupModal: React.FC = () => {
                 maxLength={60}
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
-                placeholder="Mumbai"
+                placeholder={countryMeta.name}
                 className="w-full min-h-[44px] px-3 py-2.5 border border-[#E5E7EB] rounded-xl text-sm text-[#111827] focus:outline-none focus:border-[#1A73E8]"
               />
             </div>

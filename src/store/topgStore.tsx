@@ -23,6 +23,7 @@ import {
   type CallRecord,
   type CallType,
   type CountryCode,
+  type CurrencyCode,
   type FriendRequestRecord,
   type Gender,
   type HostDirectoryItem,
@@ -44,29 +45,18 @@ import {
 } from '../utils/pricing';
 import {
   playCallAlertSound,
+  registerFcmMessagingToken,
   requestBrowserNotificationPermission,
   showHostSystemNotification,
+  subscribeForegroundFcmMessages,
   triggerDeviceVibration,
 } from '../utils/notifications';
 import { extractTimestampIso } from '../utils/time';
 
 export const SUPER_ADMIN_MOBILE = '8709913752';
-const LEGACY_STORAGE_KEY = 'topg_platform_state_v1';
-const STORAGE_KEY = 'topg_platform_state_v2';
-
-interface StoredLocalState {
-  accounts: Record<string, UserAccount>;
-  currentUid: string | null;
-  nextHostNumber: number;
-  registeredHosts: HostDirectoryItem[];
-  hostOverrides: Record<string, Partial<HostDirectoryItem>>;
-  friendRequests: FriendRequestRecord[];
-  callHistory: CallRecord[];
-  payouts: PayoutRecord[];
-  paymentRequests: PaymentRequestRecord[];
-  ledger: LedgerRecord[];
-  pricing: PricingConfig;
-}
+export const SUPER_ADMIN_EMAIL = 'a24976150@gmail.com';
+const LEGACY_STORAGE_KEYS = ['topg_platform_state_v1', 'topg_platform_state_v2'];
+const SESSION_UID_KEY = 'topg_session_uid';
 
 function normalizeMobile(raw: string): string {
   return raw.replace(/\D/g, '').slice(-10);
@@ -74,76 +64,145 @@ function normalizeMobile(raw: string): string {
 
 export function isSuperAdminAccount(user: UserAccount | null | undefined): boolean {
   if (!user || user.isGuest) return false;
-  return normalizeMobile(user.mobile) === SUPER_ADMIN_MOBILE;
+  return Boolean(user.isAdmin) || normalizeMobile(user.mobile) === SUPER_ADMIN_MOBILE;
 }
 
-function simpleHash(password: string): string {
-  let h = 2166136261;
+function getMobileKey(countryCode: CountryCode, normalizedMobile: string): string {
+  return `${countryCode}_${normalizedMobile}`;
+}
+
+async function hashPassword(password: string): Promise<string> {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const data = new TextEncoder().encode(`topg_v1:${password}`);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    const hex = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    return `s256_${hex}`;
+  }
+  let h1 = 2166136261;
+  let h2 = 0x9e3779b9;
   for (let i = 0; i < password.length; i++) {
-    h ^= password.charCodeAt(i);
-    h = Math.imul(h, 16777619);
+    const c = password.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 16777619);
+    h2 = Math.imul(h2 ^ (c + i), 2246822507);
   }
-  return `h_${(h >>> 0).toString(36)}`;
+  return `fb_${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
 }
 
-function loadLocalState(): StoredLocalState {
-  try {
-    // Purge legacy v1 storage that contained seeded demo records
-    localStorage.removeItem(LEGACY_STORAGE_KEY);
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<StoredLocalState>;
-      const rawAccounts = parsed.accounts ?? {};
-      const normalizedAccounts: Record<string, UserAccount> = {};
-      for (const [k, acc] of Object.entries(rawAccounts)) {
-        normalizedAccounts[k] = {
-          ...acc,
-          country: acc.country ?? acc.countryCode ?? 'IN',
-          countryCode: acc.countryCode ?? acc.country ?? 'IN',
-          freeMinutesUsed: Boolean(acc.freeMinutesUsed ?? Number(acc.diamondBalance ?? 0) <= 0),
-        };
-      }
-      return {
-        accounts: normalizedAccounts,
-        currentUid: parsed.currentUid ?? null,
-        nextHostNumber: parsed.nextHostNumber ?? 1001,
-        registeredHosts: parsed.registeredHosts ?? [],
-        hostOverrides: parsed.hostOverrides ?? {},
-        friendRequests: parsed.friendRequests ?? [],
-        callHistory: parsed.callHistory ?? [],
-        payouts: parsed.payouts ?? [],
-        paymentRequests: parsed.paymentRequests ?? [],
-        ledger: parsed.ledger ?? [],
-        pricing: {
-          ...DEFAULT_PRICING,
-          ...(parsed.pricing ?? {}),
-          videoCallingEnabled: Boolean(parsed.pricing?.videoCallingEnabled ?? false),
-        },
-      };
-    }
-  } catch {
-    // Fallback cleanly if storage is unavailable
-  }
+function mapDocToUserAccount(
+  id: string,
+  v: Record<string, unknown>,
+  fallback?: { mobile?: string; isAdmin?: boolean; upiId?: string }
+): UserAccount {
+  const rawCountry = String(v.countryCode ?? v.country ?? 'IN') as CountryCode;
+  const safeCountry: CountryCode = rawCountry in COUNTRIES ? rawCountry : 'IN';
+  const meta = COUNTRIES[safeCountry];
+  const mobile = fallback?.mobile ?? String(v.mobile ?? '');
+  const isGuest = Boolean(v.isGuest);
+  const isAdmin = Boolean(fallback?.isAdmin) || (!isGuest && normalizeMobile(mobile) === SUPER_ADMIN_MOBILE);
+  const gender: Gender = v.gender === 'Female' ? 'Female' : 'Male';
+  const role: UserAccount['role'] = isAdmin
+    ? 'admin'
+    : v.role === 'host' || gender === 'Female'
+      ? 'host'
+      : 'user';
+
   return {
-    accounts: {},
-    currentUid: null,
-    nextHostNumber: 1001,
-    registeredHosts: [],
-    hostOverrides: {},
-    friendRequests: [],
-    callHistory: [],
-    payouts: [],
-    paymentRequests: [],
-    ledger: [],
-    pricing: DEFAULT_PRICING,
+    uid: String(v.uid ?? id),
+    mobile,
+    guestId: String(v.guestId ?? ''),
+    isGuest,
+    isAdmin,
+    name: String(v.name ?? ''),
+    age: Number(v.age ?? 23),
+    gender,
+    role,
+    specialId: String(v.specialId ?? ''),
+    photoUrl: String(v.photoUrl ?? ''),
+    city: String(v.city ?? ''),
+    languages: String(v.languages ?? 'English'),
+    countryCode: safeCountry,
+    country: safeCountry,
+    dialCode: String(v.dialCode ?? meta.dialCode),
+    currency: (String(v.currency ?? meta.currency) as CurrencyCode),
+    authProvider: (v.authProvider === 'google' || v.authProvider === 'guest' || v.authProvider === 'mobile'
+      ? v.authProvider
+      : isGuest
+        ? 'guest'
+        : 'mobile'),
+    fcmToken: typeof v.fcmToken === 'string' ? v.fcmToken : undefined,
+    diamondBalance: Number(v.diamondBalance ?? 0),
+    freeMinutesUsed: Boolean(v.freeMinutesUsed ?? false),
+    earningsInr: Number(v.earningsInr ?? 0),
+    upiId: fallback?.upiId ?? String(v.upiId ?? ''),
+    isOnline: Boolean(v.isOnline ?? false),
+    kycStatus: (v.kycStatus === 'verified' || v.kycStatus === 'rejected' ? v.kycStatus : 'pending') as KycStatus,
+    isBanned: Boolean(v.isBanned ?? false),
+    totalCalls: Number(v.totalCalls ?? 0),
+    profileCompleted: Boolean(v.profileCompleted ?? Boolean(v.name)),
+    createdAt: extractTimestampIso(v.createdAt),
+    updatedAt: extractTimestampIso(v.updatedAt),
   };
+}
+
+function userAccountToHostItem(acc: UserAccount, overrides?: Partial<HostDirectoryItem>): HostDirectoryItem {
+  return {
+    uid: acc.uid,
+    name: overrides?.name || acc.name || 'Host',
+    age: overrides?.age ?? acc.age,
+    gender: 'Female',
+    specialId: overrides?.specialId ?? acc.specialId ?? '',
+    mobile: overrides?.mobile || acc.mobile || acc.guestId || '',
+    photoUrl: overrides?.photoUrl ?? acc.photoUrl ?? '',
+    city: overrides?.city ?? acc.city ?? '',
+    languages: overrides?.languages ?? acc.languages ?? '',
+    isOnline: overrides?.isOnline ?? acc.isOnline,
+    kycStatus: overrides?.kycStatus ?? acc.kycStatus,
+    isBanned: overrides?.isBanned ?? acc.isBanned,
+    earningsInr: overrides?.earningsInr ?? acc.earningsInr,
+    totalCalls: overrides?.totalCalls ?? acc.totalCalls,
+    rating: overrides?.rating ?? 5.0,
+    countryCode: overrides?.countryCode ?? acc.countryCode,
+    dialCode: overrides?.dialCode ?? acc.dialCode ?? COUNTRIES[acc.countryCode]?.dialCode,
+    authProvider: overrides?.authProvider ?? acc.authProvider,
+  };
+}
+
+function getNextSpecialHostId(existingHosts: Array<{ specialId?: string }>): string {
+  let maxNum = 1000;
+  for (const h of existingHosts) {
+    const match = /^TG-(\d{4,8})$/.exec(String(h.specialId ?? '').trim());
+    if (match) {
+      const n = Number(match[1]);
+      if (Number.isFinite(n) && n > maxNum) {
+        maxNum = n;
+      }
+    }
+  }
+  return `TG-${maxNum + 1}`;
+}
+
+function buildCloudErrorMessage(error: unknown, fallback: string): string {
+  const code = String((error as { code?: string })?.code ?? '');
+  if (code === 'permission-denied') {
+    return `${fallback} (Firestore permission denied. Verify rules are deployed.)`;
+  }
+  if (code === 'unavailable') {
+    return 'Cloud Firestore is temporarily unavailable. Check your internet connection.';
+  }
+  const msg = error instanceof Error ? error.message : '';
+  return msg ? `${fallback}: ${msg}` : fallback;
 }
 
 interface TopGContextValue {
   authReady: boolean;
+  loadingSession: boolean;
   firebaseUser: FirebaseUser | null;
   cloudSynced: boolean;
+  cloudError: string | null;
   currentUser: UserAccount | null;
+  allUsers: UserAccount[];
   hosts: HostDirectoryItem[];
   friendRequests: FriendRequestRecord[];
   incomingPendingRequests: FriendRequestRecord[];
@@ -161,15 +220,29 @@ interface TopGContextValue {
   clearToast: () => void;
   showToast: (msg: string) => void;
 
-  // Auth actions
-  registerWithMobile: (mobile: string, password: string, countryCode: CountryCode) => { ok: boolean; error?: string };
-  loginWithMobile: (mobile: string, password: string) => { ok: boolean; error?: string };
-  loginAsGuest: (countryCode: CountryCode) => void;
+  // Auth actions (100% Cloud Firestore backed)
+  registerWithMobile: (
+    mobile: string,
+    password: string,
+    countryCode: CountryCode
+  ) => Promise<{ ok: boolean; error?: string }>;
+  loginWithMobile: (
+    mobile: string,
+    password: string,
+    countryCode: CountryCode
+  ) => Promise<{ ok: boolean; error?: string }>;
+  loginAsGuest: (countryCode: CountryCode) => Promise<{ ok: boolean; error?: string }>;
   loginWithGoogle: (preferredCountry?: CountryCode) => Promise<{ ok: boolean; error?: string }>;
   logout: () => Promise<void>;
 
   // Profile & User actions
-  completeProfileSetup: (input: { name: string; age: number; gender: Gender; city?: string; languages?: string }) => Promise<void>;
+  completeProfileSetup: (input: {
+    name: string;
+    age: number;
+    gender: Gender;
+    city?: string;
+    languages?: string;
+  }) => Promise<void>;
   updateCountry: (countryCode: CountryCode) => Promise<void>;
   toggleHostDuty: () => Promise<void>;
   rechargeDiamonds: (packMultiplier: number, countryCode: CountryCode) => Promise<void>;
@@ -205,7 +278,7 @@ interface TopGContextValue {
     payoutMethod?: 'upi' | 'bank'
   ) => Promise<{ ok: boolean; error?: string }>;
 
-  // Super-Admin actions (strictly locked to authorized admin mobile)
+  // Super-Admin actions (strictly locked to authorized admin)
   adminUpdatePricing: (nextPricing: Omit<PricingConfig, 'updatedAt'>) => Promise<void>;
   adminSetVideoCalling: (enabled: boolean) => Promise<void>;
   adminSaveCountryPricing: (
@@ -220,9 +293,39 @@ interface TopGContextValue {
 const TopGContext = createContext<TopGContextValue | null>(null);
 
 export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [state, setState] = useState<StoredLocalState>(() => loadLocalState());
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [sessionUid, setSessionUid] = useState<string | null>(() => {
+    try {
+      for (const legacyKey of LEGACY_STORAGE_KEYS) {
+        localStorage.removeItem(legacyKey);
+      }
+      return localStorage.getItem(SESSION_UID_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [loadingSession, setLoadingSession] = useState<boolean>(() => {
+    try {
+      return Boolean(localStorage.getItem(SESSION_UID_KEY));
+    } catch {
+      return false;
+    }
+  });
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+
+  const [cloudUsers, setCloudUsers] = useState<UserAccount[]>([]);
+  const [cloudHosts, setCloudHosts] = useState<HostDirectoryItem[]>([]);
+  const [legacyPublicHosts, setLegacyPublicHosts] = useState<HostDirectoryItem[]>([]);
+  const [hostOverrides, setHostOverrides] = useState<Record<string, Partial<HostDirectoryItem>>>({});
+  const [friendRequests, setFriendRequests] = useState<FriendRequestRecord[]>([]);
+  const [callHistory, setCallHistory] = useState<CallRecord[]>([]);
+  const [payouts, setPayouts] = useState<PayoutRecord[]>([]);
+  const [paymentRequests, setPaymentRequests] = useState<PaymentRequestRecord[]>([]);
+  const [ledger, setLedger] = useState<LedgerRecord[]>([]);
+  const [pricing, setPricing] = useState<PricingConfig>(DEFAULT_PRICING);
+
   const [activeCall, setActiveCall] = useState<ActiveCallSession | null>(null);
   const [callAlerts, setCallAlerts] = useState<CallAlertRecord[]>([]);
   const [incomingCallAlert, setIncomingCallAlert] = useState<CallAlertRecord | null>(null);
@@ -235,15 +338,8 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const seenAlertIdsRef = useRef<Set<string>>(new Set());
   const alertsInitializedRef = useRef<boolean>(false);
-
-  // Persist real user state cleanly
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore quota errors in restricted storage modes
-    }
-  }, [state]);
+  const mobileCacheRef = useRef<string>('');
+  const adminFlagRef = useRef<boolean>(false);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -259,6 +355,19 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => window.clearTimeout(t);
   }, [toastMessage]);
 
+  const persistSessionUid = useCallback((uid: string | null) => {
+    setSessionUid(uid);
+    try {
+      if (uid) {
+        localStorage.setItem(SESSION_UID_KEY, uid);
+      } else {
+        localStorage.removeItem(SESSION_UID_KEY);
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, []);
+
   // Subscribe to Firebase Auth state
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
@@ -268,7 +377,9 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return unsubscribe;
   }, []);
 
-  const currentUser = state.currentUid ? state.accounts[state.currentUid] ?? null : null;
+  const isFirebaseAdmin = Boolean(
+    firebaseUser?.emailVerified && firebaseUser.email === SUPER_ADMIN_EMAIL
+  );
   const cloudSynced = Boolean(firebaseUser && firebaseUser.emailVerified);
   const latestBalanceRef = useRef<number>(currentUser?.diamondBalance ?? 0);
   const latestFreeUsedRef = useRef<boolean>(currentUser?.freeMinutesUsed ?? false);
@@ -276,72 +387,206 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     latestBalanceRef.current = currentUser?.diamondBalance ?? 0;
     latestFreeUsedRef.current = currentUser?.freeMinutesUsed ?? false;
-  }, [currentUser?.uid, currentUser?.diamondBalance, currentUser?.freeMinutesUsed]);
+    if (currentUser?.mobile) {
+      mobileCacheRef.current = currentUser.mobile;
+    }
+    adminFlagRef.current = Boolean(currentUser?.isAdmin);
+  }, [currentUser]);
+
+  // Restore active session UID directly from Cloud Firestore (zero local-only state fallback)
+  useEffect(() => {
+    if (!authReady) return;
+    const targetUid = firebaseUser?.emailVerified ? firebaseUser.uid : sessionUid;
+    if (!targetUid) {
+      setLoadingSession(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingSession(true);
+    const unsubSelf = onSnapshot(
+      doc(db, 'users', targetUid),
+      (snap) => {
+        if (cancelled) return;
+        setLoadingSession(false);
+        if (!snap.exists()) {
+          // If this is a brand-new verified Google user whose /users doc is being created, don't wipe mid-login
+          if (firebaseUser?.emailVerified && firebaseUser.uid === targetUid) {
+            return;
+          }
+          setCurrentUser(null);
+          persistSessionUid(null);
+          return;
+        }
+        setCloudError(null);
+        const data = snap.data();
+        const isSelfGoogleAdmin = Boolean(
+          firebaseUser?.emailVerified &&
+            firebaseUser.uid === targetUid &&
+            firebaseUser.email === SUPER_ADMIN_EMAIL
+        );
+        const mapped = mapDocToUserAccount(snap.id, data, {
+          mobile: mobileCacheRef.current || undefined,
+          isAdmin: isSelfGoogleAdmin || adminFlagRef.current,
+        });
+        setCurrentUser((prev) => ({
+          ...mapped,
+          mobile: prev?.uid === mapped.uid ? prev.mobile || mapped.mobile : mapped.mobile,
+          upiId: prev?.uid === mapped.uid ? prev.upiId || mapped.upiId : mapped.upiId,
+          isAdmin:
+            isSelfGoogleAdmin ||
+            (prev?.uid === mapped.uid ? prev.isAdmin : false) ||
+            mapped.isAdmin,
+          role:
+            isSelfGoogleAdmin ||
+            (prev?.uid === mapped.uid && prev.isAdmin) ||
+            mapped.isAdmin
+              ? 'admin'
+              : mapped.role,
+        }));
+      },
+      (error) => {
+        if (cancelled) return;
+        setLoadingSession(false);
+        setCloudError(buildCloudErrorMessage(error, 'Failed to sync your account from Cloud Firestore'));
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      unsubSelf();
+    };
+  }, [authReady, firebaseUser, sessionUid, persistSessionUid]);
+
+  const syncHostFcmToken = useCallback(async (uid: string) => {
+    const token = await registerFcmMessagingToken();
+    if (!token) return null;
+    try {
+      await updateDoc(doc(db, 'users', uid), {
+        fcmToken: token,
+        updatedAt: serverTimestamp(),
+      });
+      setCurrentUser((prev) =>
+        prev && prev.uid === uid ? { ...prev, fcmToken: token } : prev
+      );
+    } catch (error) {
+      console.warn('FCM token save note:', error);
+    }
+    return token;
+  }, []);
 
   const requestNotificationPermission = useCallback(async () => {
     const res = await requestBrowserNotificationPermission();
     setNotificationPermission(res);
-    return res;
-  }, []);
-
-  // Automatically request browser notification permission when a Female Host logs in
-  useEffect(() => {
-    if (currentUser?.gender === 'Female') {
-      void requestNotificationPermission();
+    if (res === 'granted' && currentUser?.uid) {
+      void syncHostFcmToken(currentUser.uid);
     }
-  }, [currentUser?.uid, currentUser?.gender, requestNotificationPermission]);
+    return res;
+  }, [currentUser?.uid, syncHostFcmToken]);
 
-  // Live Firestore sync for real users, female hosts, pricing, friend requests, payouts, and ledger
+  // Automatically prompt Female Hosts to allow notifications & save their FCM token to Firestore
   useEffect(() => {
-    if (!authReady || !firebaseUser || !firebaseUser.emailVerified) return;
+    if (!currentUser || currentUser.gender !== 'Female') return;
+    let cancelled = false;
+    void requestBrowserNotificationPermission().then((perm) => {
+      if (cancelled) return;
+      setNotificationPermission(perm);
+      if (perm === 'granted') {
+        void syncHostFcmToken(currentUser.uid);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.uid, currentUser?.gender, syncHostFcmToken]);
 
-    const uid = firebaseUser.uid;
+  // Subscribe to foreground FCM push messages while the app is open
+  useEffect(() => {
+    if (!currentUser || currentUser.gender !== 'Female') return;
+    let unsubscribe: (() => void) | null = null;
+    let active = true;
+    void subscribeForegroundFcmMessages((payload) => {
+      if (!active) return;
+      const data = payload.data ?? {};
+      const isCall = data.alertType === 'call' || data.callType === 'voice' || data.callType === 'video';
+      const alertId = String(data.alertId || `fcm_${Date.now().toString(36)}`);
+      const incoming: CallAlertRecord = {
+        id: alertId,
+        callerUid: String(data.callerUid || 'caller'),
+        callerName: String(data.callerName || payload.notification?.title || 'TopG Caller'),
+        callerGender: data.callerGender === 'Female' ? 'Female' : 'Male',
+        callerCountryCode: (data.callerCountryCode as CountryCode) || undefined,
+        hostUid: currentUser.uid,
+        hostName: currentUser.name || 'Host',
+        hostSpecialId: currentUser.specialId || '',
+        alertType: isCall ? 'call' : 'notification',
+        callType:
+          data.callType === 'video' ? 'video' : isCall ? 'voice' : 'notification',
+        roomId: data.roomId || undefined,
+        message: String(
+          payload.notification?.body ||
+            data.message ||
+            'Someone is calling you on TopG.'
+        ),
+        seen: false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      setIncomingCallAlert(incoming);
+      setCallAlerts((prev) => [incoming, ...prev.filter((a) => a.id !== alertId)]);
+      playCallAlertSound();
+      triggerDeviceVibration();
+    }).then((unsub) => {
+      unsubscribe = unsub;
+    });
+    return () => {
+      active = false;
+      if (unsubscribe) unsubscribe();
+    };
+  }, [currentUser?.uid, currentUser?.gender, currentUser?.name, currentUser?.specialId]);
+
+  // =========================================================
+  // Always-On Public Cloud Listeners (Pricing + Female Hosts from /users)
+  // =========================================================
+  useEffect(() => {
     const pricingRef = doc(db, 'appConfig', 'pricing');
 
     const unsubPricing = onSnapshot(
       pricingRef,
       (snap) => {
-        if (snap.exists()) {
-          const data = snap.data();
-          setState((prev) => ({
-            ...prev,
-            pricing: {
-              ...prev.pricing,
-              diamondPackSize: Number(data.diamondPackSize ?? 10),
-              indiaPriceInr: Number(data.indiaPriceInr ?? 35),
-              saudiPriceSar: Number(data.saudiPriceSar ?? 3),
-              uaePriceAed: Number(data.uaePriceAed ?? 3),
-              qatarPriceQar: Number(data.qatarPriceQar ?? 3),
-              canadaPriceCad: Number(data.canadaPriceCad ?? prev.pricing.canadaPriceCad ?? 1.49),
-              canadaPackSize: Number(data.canadaPackSize ?? prev.pricing.canadaPackSize ?? 10),
-              philippinesPricePhp: Number(
-                data.philippinesPricePhp ?? prev.pricing.philippinesPricePhp ?? 55
-              ),
-              philippinesPackSize: Number(
-                data.philippinesPackSize ?? prev.pricing.philippinesPackSize ?? 10
-              ),
-              americaPriceUsd: Number(data.americaPriceUsd ?? prev.pricing.americaPriceUsd ?? 0.99),
-              americaPackSize: Number(data.americaPackSize ?? prev.pricing.americaPackSize ?? 10),
-              egyptPriceEgp: Number(data.egyptPriceEgp ?? prev.pricing.egyptPriceEgp ?? 49),
-              egyptPackSize: Number(data.egyptPackSize ?? prev.pricing.egyptPackSize ?? 10),
-              germanyPriceEur: Number(data.germanyPriceEur ?? prev.pricing.germanyPriceEur ?? 0.99),
-              germanyPackSize: Number(data.germanyPackSize ?? prev.pricing.germanyPackSize ?? 10),
-              ukPriceGbp: Number(data.ukPriceGbp ?? prev.pricing.ukPriceGbp ?? 0.79),
-              ukPackSize: Number(data.ukPackSize ?? prev.pricing.ukPackSize ?? 10),
-              francePriceEur: Number(data.francePriceEur ?? prev.pricing.francePriceEur ?? 0.99),
-              francePackSize: Number(data.francePackSize ?? prev.pricing.francePackSize ?? 10),
-              brazilPriceBrl: Number(data.brazilPriceBrl ?? prev.pricing.brazilPriceBrl ?? 4.99),
-              brazilPackSize: Number(data.brazilPackSize ?? prev.pricing.brazilPackSize ?? 10),
-              nigeriaPriceNgn: Number(data.nigeriaPriceNgn ?? prev.pricing.nigeriaPriceNgn ?? 1490),
-              nigeriaPackSize: Number(data.nigeriaPackSize ?? prev.pricing.nigeriaPackSize ?? 10),
-              tanzaniaPriceTzs: Number(data.tanzaniaPriceTzs ?? prev.pricing.tanzaniaPriceTzs ?? 2490),
-              tanzaniaPackSize: Number(data.tanzaniaPackSize ?? prev.pricing.tanzaniaPackSize ?? 10),
-              hostRateInrPerMin: Number(data.hostRateInrPerMin ?? 3),
-              videoCallingEnabled: Boolean(data.videoCallingEnabled ?? false),
-              updatedAt: new Date().toISOString(),
-            },
-          }));
-        }
+        if (!snap.exists()) return;
+        const data = snap.data();
+        setPricing((prev) => ({
+          ...prev,
+          diamondPackSize: Number(data.diamondPackSize ?? 10),
+          indiaPriceInr: Number(data.indiaPriceInr ?? 35),
+          saudiPriceSar: Number(data.saudiPriceSar ?? 3),
+          uaePriceAed: Number(data.uaePriceAed ?? 3),
+          qatarPriceQar: Number(data.qatarPriceQar ?? 3),
+          canadaPriceCad: Number(data.canadaPriceCad ?? prev.canadaPriceCad ?? 1.49),
+          canadaPackSize: Number(data.canadaPackSize ?? prev.canadaPackSize ?? 10),
+          philippinesPricePhp: Number(data.philippinesPricePhp ?? prev.philippinesPricePhp ?? 55),
+          philippinesPackSize: Number(data.philippinesPackSize ?? prev.philippinesPackSize ?? 10),
+          americaPriceUsd: Number(data.americaPriceUsd ?? prev.americaPriceUsd ?? 0.99),
+          americaPackSize: Number(data.americaPackSize ?? prev.americaPackSize ?? 10),
+          egyptPriceEgp: Number(data.egyptPriceEgp ?? prev.egyptPriceEgp ?? 49),
+          egyptPackSize: Number(data.egyptPackSize ?? prev.egyptPackSize ?? 10),
+          germanyPriceEur: Number(data.germanyPriceEur ?? prev.germanyPriceEur ?? 0.99),
+          germanyPackSize: Number(data.germanyPackSize ?? prev.germanyPackSize ?? 10),
+          ukPriceGbp: Number(data.ukPriceGbp ?? prev.ukPriceGbp ?? 0.79),
+          ukPackSize: Number(data.ukPackSize ?? prev.ukPackSize ?? 10),
+          francePriceEur: Number(data.francePriceEur ?? prev.francePriceEur ?? 0.99),
+          francePackSize: Number(data.francePackSize ?? prev.francePackSize ?? 10),
+          brazilPriceBrl: Number(data.brazilPriceBrl ?? prev.brazilPriceBrl ?? 4.99),
+          brazilPackSize: Number(data.brazilPackSize ?? prev.brazilPackSize ?? 10),
+          nigeriaPriceNgn: Number(data.nigeriaPriceNgn ?? prev.nigeriaPriceNgn ?? 1490),
+          nigeriaPackSize: Number(data.nigeriaPackSize ?? prev.nigeriaPackSize ?? 10),
+          tanzaniaPriceTzs: Number(data.tanzaniaPriceTzs ?? prev.tanzaniaPriceTzs ?? 2490),
+          tanzaniaPackSize: Number(data.tanzaniaPackSize ?? prev.tanzaniaPackSize ?? 10),
+          hostRateInrPerMin: Number(data.hostRateInrPerMin ?? 3),
+          videoCallingEnabled: Boolean(data.videoCallingEnabled ?? false),
+          updatedAt: extractTimestampIso(data.updatedAt),
+        }));
       },
       (error) => {
         if (!String(error).includes('permission-denied')) {
@@ -354,8 +599,8 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       collection(db, 'country_pricing'),
       (snap) => {
         if (snap.empty) return;
-        setState((prev) => {
-          const nextPricing: PricingConfig = { ...prev.pricing };
+        setPricing((prev) => {
+          const nextPricing: PricingConfig = { ...prev };
           snap.docs.forEach((d) => {
             const data = d.data();
             const code = String(data.countryCode ?? d.id) as CountryCode;
@@ -364,54 +609,34 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
             if (!Number.isFinite(price) || price <= 0) return;
             if (code === 'CA') {
               nextPricing.canadaPriceCad = price;
-              if (Number.isFinite(packSize) && packSize >= 1) {
-                nextPricing.canadaPackSize = Math.round(packSize);
-              }
+              if (Number.isFinite(packSize) && packSize >= 1) nextPricing.canadaPackSize = Math.round(packSize);
             } else if (code === 'PH') {
               nextPricing.philippinesPricePhp = price;
-              if (Number.isFinite(packSize) && packSize >= 1) {
-                nextPricing.philippinesPackSize = Math.round(packSize);
-              }
+              if (Number.isFinite(packSize) && packSize >= 1) nextPricing.philippinesPackSize = Math.round(packSize);
             } else if (code === 'US') {
               nextPricing.americaPriceUsd = price;
-              if (Number.isFinite(packSize) && packSize >= 1) {
-                nextPricing.americaPackSize = Math.round(packSize);
-              }
+              if (Number.isFinite(packSize) && packSize >= 1) nextPricing.americaPackSize = Math.round(packSize);
             } else if (code === 'EG') {
               nextPricing.egyptPriceEgp = price;
-              if (Number.isFinite(packSize) && packSize >= 1) {
-                nextPricing.egyptPackSize = Math.round(packSize);
-              }
+              if (Number.isFinite(packSize) && packSize >= 1) nextPricing.egyptPackSize = Math.round(packSize);
             } else if (code === 'DE') {
               nextPricing.germanyPriceEur = price;
-              if (Number.isFinite(packSize) && packSize >= 1) {
-                nextPricing.germanyPackSize = Math.round(packSize);
-              }
+              if (Number.isFinite(packSize) && packSize >= 1) nextPricing.germanyPackSize = Math.round(packSize);
             } else if (code === 'GB') {
               nextPricing.ukPriceGbp = price;
-              if (Number.isFinite(packSize) && packSize >= 1) {
-                nextPricing.ukPackSize = Math.round(packSize);
-              }
+              if (Number.isFinite(packSize) && packSize >= 1) nextPricing.ukPackSize = Math.round(packSize);
             } else if (code === 'FR') {
               nextPricing.francePriceEur = price;
-              if (Number.isFinite(packSize) && packSize >= 1) {
-                nextPricing.francePackSize = Math.round(packSize);
-              }
+              if (Number.isFinite(packSize) && packSize >= 1) nextPricing.francePackSize = Math.round(packSize);
             } else if (code === 'BR') {
               nextPricing.brazilPriceBrl = price;
-              if (Number.isFinite(packSize) && packSize >= 1) {
-                nextPricing.brazilPackSize = Math.round(packSize);
-              }
+              if (Number.isFinite(packSize) && packSize >= 1) nextPricing.brazilPackSize = Math.round(packSize);
             } else if (code === 'NG') {
               nextPricing.nigeriaPriceNgn = price;
-              if (Number.isFinite(packSize) && packSize >= 1) {
-                nextPricing.nigeriaPackSize = Math.round(packSize);
-              }
+              if (Number.isFinite(packSize) && packSize >= 1) nextPricing.nigeriaPackSize = Math.round(packSize);
             } else if (code === 'TZ') {
               nextPricing.tanzaniaPriceTzs = price;
-              if (Number.isFinite(packSize) && packSize >= 1) {
-                nextPricing.tanzaniaPackSize = Math.round(packSize);
-              }
+              if (Number.isFinite(packSize) && packSize >= 1) nextPricing.tanzaniaPackSize = Math.round(packSize);
             } else if (code === 'IN') {
               nextPricing.indiaPriceInr = price;
             } else if (code === 'SA') {
@@ -423,7 +648,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }
           });
           nextPricing.updatedAt = new Date().toISOString();
-          return { ...prev, pricing: nextPricing };
+          return nextPricing;
         });
       },
       (error) => {
@@ -433,61 +658,191 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     );
 
-    // Fetch real registered female hosts directly from Firestore.
-    // Verified Admin fetches ALL female profiles (including banned) up to 500 so panel counts match Firestore exactly.
-    const isFirebaseAdmin = firebaseUser.email === 'a24976150@gmail.com';
-    const hostsQuery = isFirebaseAdmin
-      ? query(
-          collection(db, 'publicProfiles'),
-          where('gender', '==', 'Female'),
-          limit(500)
-        )
+    // Global real-time Female Hosts listener from Cloud Firestore `users` (NO country filter).
+    // Works for Mobile, Guest, and Google users across ALL devices & countries!
+    const usersQuery = isFirebaseAdmin
+      ? query(collection(db, 'users'), limit(500))
       : query(
-          collection(db, 'publicProfiles'),
-          where('role', '==', 'host'),
+          collection(db, 'users'),
+          where('gender', '==', 'Female'),
           where('isBanned', '==', false),
-          limit(200)
+          limit(300)
         );
-    const unsubHosts = onSnapshot(
-      hostsQuery,
+
+    const unsubUsers = onSnapshot(
+      usersQuery,
       (snap) => {
-        const remoteHosts: HostDirectoryItem[] = snap.docs.map((d) => {
-          const v = d.data();
-          return {
-            uid: String(v.uid ?? d.id),
-            name: String(v.name ?? 'Host'),
-            age: Number(v.age ?? 23),
-            gender: 'Female',
-            specialId: String(v.specialId ?? ''),
-            mobile: '',
-            photoUrl: String(v.photoUrl ?? ''),
-            city: String(v.city ?? ''),
-            languages: String(v.languages ?? ''),
-            isOnline: Boolean(v.isOnline),
-            kycStatus: (v.kycStatus as KycStatus) ?? 'pending',
-            isBanned: Boolean(v.isBanned),
-            earningsInr: 0,
-            totalCalls: Number(v.totalCalls ?? 0),
-            rating: 5.0,
-          };
-        });
-        setState((prev) => {
-          const remoteIds = new Set(remoteHosts.map((h) => h.uid));
-          const localOnly = prev.registeredHosts.filter(
-            (h) => !remoteIds.has(h.uid) && Boolean(prev.accounts[h.uid])
-          );
-          return {
-            ...prev,
-            registeredHosts: [...remoteHosts, ...localOnly],
-          };
-        });
+        setCloudError(null);
+        const mappedUsers = snap.docs
+          .map((d) => mapDocToUserAccount(d.id, d.data()))
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+        setCloudUsers(mappedUsers);
+
+        const remoteHosts = mappedUsers
+          .filter((u) => u.gender === 'Female')
+          .map((u) => userAccountToHostItem(u));
+        setCloudHosts(remoteHosts);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'publicProfiles');
+        setCloudError(buildCloudErrorMessage(error, 'Could not sync live users from Cloud Firestore'));
+        console.warn('users listener note:', error);
       }
     );
 
-    // Load incoming friend requests for this authenticated user
+    // Optional union listener for older Female Hosts stored in `publicProfiles` (Google auth only)
+    let unsubLegacyPublic = () => {};
+    if (auth.currentUser?.emailVerified) {
+      const pubQuery = isFirebaseAdmin
+        ? query(collection(db, 'publicProfiles'), where('gender', '==', 'Female'), limit(500))
+        : query(
+            collection(db, 'publicProfiles'),
+            where('role', '==', 'host'),
+            where('isBanned', '==', false),
+            limit(200)
+          );
+      unsubLegacyPublic = onSnapshot(
+        pubQuery,
+        (snap) => {
+          const items: HostDirectoryItem[] = snap.docs.map((d) => {
+            const v = d.data();
+            return {
+              uid: String(v.uid ?? d.id),
+              name: String(v.name ?? 'Host'),
+              age: Number(v.age ?? 23),
+              gender: 'Female',
+              specialId: String(v.specialId ?? ''),
+              mobile: '',
+              photoUrl: String(v.photoUrl ?? ''),
+              city: String(v.city ?? ''),
+              languages: String(v.languages ?? ''),
+              isOnline: Boolean(v.isOnline),
+              kycStatus: (v.kycStatus as KycStatus) ?? 'pending',
+              isBanned: Boolean(v.isBanned),
+              earningsInr: 0,
+              totalCalls: Number(v.totalCalls ?? 0),
+              rating: 5.0,
+            };
+          });
+          setLegacyPublicHosts(items);
+        },
+        () => {
+          // Silently ignore if publicProfiles isn't readable for this auth state
+        }
+      );
+    }
+
+    return () => {
+      unsubPricing();
+      unsubCountryPricing();
+      unsubUsers();
+      unsubLegacyPublic();
+    };
+  }, [isFirebaseAdmin, firebaseUser?.uid, firebaseUser?.emailVerified]);
+
+  // Global real-time `call_alerts` listener for ALL Female Hosts (Mobile, Guest, and Google)
+  useEffect(() => {
+    const activeUid = currentUser?.uid;
+    if (!activeUid || currentUser?.gender !== 'Female') return;
+
+    alertsInitializedRef.current = false;
+    seenAlertIdsRef.current = new Set();
+
+    const globalAlertsQuery = query(
+      collection(db, 'call_alerts'),
+      where('hostUid', '==', activeUid),
+      limit(30)
+    );
+
+    const unsubGlobalAlerts = onSnapshot(
+      globalAlertsQuery,
+      (snap) => {
+        const remoteAlerts: CallAlertRecord[] = snap.docs
+          .map((d) => {
+            const v = d.data();
+            return {
+              id: d.id,
+              callerUid: String(v.callerUid ?? ''),
+              callerName: String(v.callerName ?? 'TopG Caller'),
+              callerGender: (v.callerGender === 'Female' ? 'Female' : 'Male') as Gender,
+              callerCountryCode:
+                typeof v.callerCountryCode === 'string' && v.callerCountryCode in COUNTRIES
+                  ? (v.callerCountryCode as CountryCode)
+                  : undefined,
+              hostUid: String(v.hostUid ?? activeUid),
+              hostName: String(v.hostName ?? 'Host'),
+              hostSpecialId: String(v.hostSpecialId ?? ''),
+              alertType: (v.alertType === 'call' ? 'call' : 'notification') as 'notification' | 'call',
+              callType:
+                v.callType === 'video' || v.callType === 'voice' || v.callType === 'notification'
+                  ? v.callType
+                  : v.alertType === 'call'
+                    ? 'voice'
+                    : 'notification',
+              roomId: typeof v.roomId === 'string' ? v.roomId : undefined,
+              message: String(v.message ?? 'wants to connect with you on TopG.'),
+              seen: Boolean(v.seen),
+              createdAt: extractTimestampIso(v.createdAt),
+              updatedAt: extractTimestampIso(v.updatedAt),
+            };
+          })
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+        setCallAlerts((prev) => {
+          const remoteIds = new Set(remoteAlerts.map((a) => a.id));
+          return [...remoteAlerts, ...prev.filter((a) => !remoteIds.has(a.id))].sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+        });
+
+        const unseen = remoteAlerts.filter((a) => !a.seen);
+        if (!alertsInitializedRef.current) {
+          alertsInitializedRef.current = true;
+          remoteAlerts.forEach((a) => seenAlertIdsRef.current.add(a.id));
+          if (unseen.length > 0) {
+            setIncomingCallAlert(unseen[0]);
+          }
+          return;
+        }
+
+        const freshUnseen = unseen.filter((a) => !seenAlertIdsRef.current.has(a.id));
+        if (freshUnseen.length > 0) {
+          const newest = freshUnseen[0];
+          freshUnseen.forEach((a) => seenAlertIdsRef.current.add(a.id));
+          setIncomingCallAlert(newest);
+          const isCall = newest.alertType === 'call';
+          if (!isCall) {
+            playCallAlertSound();
+            triggerDeviceVibration();
+          }
+          const title = isCall
+            ? `Incoming ${newest.callType === 'video' ? 'Video' : 'Voice'} Call · ${newest.callerName}`
+            : `Notification from ${newest.callerName}`;
+          void showHostSystemNotification(title, newest.message, newest.id, isCall);
+        } else if (unseen.length === 0) {
+          setIncomingCallAlert(null);
+        }
+      },
+      (error) => {
+        if (!String(error).includes('permission-denied')) {
+          console.warn('call_alerts listener note:', error);
+        }
+      }
+    );
+
+    return () => {
+      unsubGlobalAlerts();
+    };
+  }, [currentUser?.uid, currentUser?.gender]);
+
+  // =========================================================
+  // Verified Google Auth Listeners (Private vault, Payments, Friends, Alerts, Admin)
+  // =========================================================
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !firebaseUser.emailVerified) return;
+
+    const uid = firebaseUser.uid;
+
     const incomingReqQuery = query(
       collection(db, 'friendRequests'),
       where('toUid', '==', uid),
@@ -513,14 +868,13 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
             toSpecialId: String(v.toSpecialId ?? ''),
             toPhotoUrl: '',
             status: v.status as FriendRequestRecord['status'],
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
+            createdAt: extractTimestampIso(v.createdAt),
+            updatedAt: extractTimestampIso(v.updatedAt),
           };
         });
-        setState((prev) => {
+        setFriendRequests((prev) => {
           const ids = new Set(remoteReqs.map((r) => r.id));
-          const merged = [...remoteReqs, ...prev.friendRequests.filter((r) => !ids.has(r.id))];
-          return { ...prev, friendRequests: merged };
+          return [...remoteReqs, ...prev.filter((r) => !ids.has(r.id))];
         });
       },
       (error) => {
@@ -528,7 +882,6 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     );
 
-    // Load this user's own payment_requests live (updates status & serverTimestamp automatically)
     const userPaymentsQuery = query(
       collection(db, 'payment_requests'),
       where('userUid', '==', uid),
@@ -556,13 +909,12 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
             updatedAt: extractTimestampIso(v.updatedAt),
           };
         });
-        setState((prev) => {
+        setPaymentRequests((prev) => {
           const remoteMap = new Map(remotePayments.map((r) => [r.id, r]));
-          const merged = [
+          return [
             ...remotePayments,
-            ...prev.paymentRequests.filter((r) => !remoteMap.has(r.id)),
+            ...prev.filter((r) => !remoteMap.has(r.id)),
           ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-          return { ...prev, paymentRequests: merged };
         });
       },
       (error) => {
@@ -570,40 +922,34 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     );
 
-    // Keep authenticated user's diamondBalance synced live when Admin verifies a payment
     const unsubPrivate = onSnapshot(
       doc(db, 'userPrivate', uid),
       (snap) => {
         if (!snap.exists()) return;
         const v = snap.data();
-        setState((prev) => {
-          const acc = prev.accounts[uid];
-          if (!acc) return prev;
-          const nextDiamonds = Number(v.diamondBalance ?? acc.diamondBalance);
-          const nextEarnings = Number(v.earningsInr ?? acc.earningsInr);
-          const lockedCountry = (v.country ?? v.countryCode ?? acc.countryCode) as CountryCode;
-          const nextFreeUsed = Boolean(v.freeMinutesUsed ?? acc.freeMinutesUsed);
-          if (
-            nextDiamonds === acc.diamondBalance &&
-            nextEarnings === acc.earningsInr &&
-            lockedCountry === acc.countryCode &&
-            nextFreeUsed === acc.freeMinutesUsed
-          ) {
-            return prev;
-          }
+        const storedMobile = normalizeMobile(String(v.mobile ?? ''));
+        if (storedMobile) mobileCacheRef.current = storedMobile;
+        setCurrentUser((prev) => {
+          if (!prev || prev.uid !== uid) return prev;
+          const nextDiamonds = Number(v.diamondBalance ?? prev.diamondBalance);
+          const nextEarnings = Number(v.earningsInr ?? prev.earningsInr);
+          const lockedCountry = (v.country ?? v.countryCode ?? prev.countryCode) as CountryCode;
+          const nextFreeUsed = Boolean(v.freeMinutesUsed ?? prev.freeMinutesUsed);
+          const nextIsAdmin =
+            prev.isAdmin ||
+            firebaseUser.email === SUPER_ADMIN_EMAIL ||
+            storedMobile === SUPER_ADMIN_MOBILE;
           return {
             ...prev,
-            accounts: {
-              ...prev.accounts,
-              [uid]: {
-                ...acc,
-                countryCode: lockedCountry,
-                country: lockedCountry,
-                diamondBalance: nextDiamonds,
-                freeMinutesUsed: nextFreeUsed,
-                earningsInr: nextEarnings,
-              },
-            },
+            mobile: storedMobile || prev.mobile,
+            isAdmin: nextIsAdmin,
+            role: nextIsAdmin ? 'admin' : prev.role,
+            countryCode: lockedCountry,
+            country: lockedCountry,
+            diamondBalance: nextDiamonds,
+            freeMinutesUsed: nextFreeUsed,
+            earningsInr: nextEarnings,
+            upiId: String(v.upiId ?? prev.upiId),
           };
         });
       },
@@ -614,7 +960,6 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     );
 
-    // Live host_payouts for the logged-in host
     const myHostPayoutsQuery = query(
       collection(db, 'host_payouts'),
       where('hostUid', '==', uid),
@@ -640,13 +985,12 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
             updatedAt: extractTimestampIso(v.updatedAt),
           };
         });
-        setState((prev) => {
+        setPayouts((prev) => {
           const remoteMap = new Map(remotePayouts.map((p) => [p.id, p]));
-          const merged = [
+          return [
             ...remotePayouts,
-            ...prev.payouts.filter((p) => !remoteMap.has(p.id)),
+            ...prev.filter((p) => !remoteMap.has(p.id)),
           ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-          return { ...prev, payouts: merged };
         });
       },
       (error) => {
@@ -656,7 +1000,6 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     );
 
-    // Sync call sessions received by this host for real talk-time & earnings totals
     const myHostCallsQuery = query(
       collection(db, 'callSessions'),
       where('hostUid', '==', uid),
@@ -689,13 +1032,12 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
             updatedAt: extractTimestampIso(v.updatedAt),
           };
         });
-        setState((prev) => {
+        setCallHistory((prev) => {
           const remoteMap = new Map(remoteCalls.map((c) => [c.id, c]));
-          const merged = [
+          return [
             ...remoteCalls,
-            ...prev.callHistory.filter((c) => !remoteMap.has(c.id)),
+            ...prev.filter((c) => !remoteMap.has(c.id)),
           ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-          return { ...prev, callHistory: merged };
         });
       },
       (error) => {
@@ -705,7 +1047,6 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     );
 
-    // Live Call & Push Notification Alerts received by this Female Host
     alertsInitializedRef.current = false;
     seenAlertIdsRef.current = new Set();
     const myAlertsQuery = query(
@@ -727,9 +1068,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
               hostUid: String(v.hostUid ?? uid),
               hostName: String(v.hostName ?? 'Host'),
               hostSpecialId: String(v.hostSpecialId ?? ''),
-              alertType: (v.alertType === 'call' ? 'call' : 'notification') as
-                | 'notification'
-                | 'call',
+              alertType: (v.alertType === 'call' ? 'call' : 'notification') as 'notification' | 'call',
               message: String(v.message ?? 'wants to connect with you on TopG.'),
               seen: Boolean(v.seen),
               createdAt: extractTimestampIso(v.createdAt),
@@ -744,9 +1083,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (!alertsInitializedRef.current) {
           alertsInitializedRef.current = true;
           remoteAlerts.forEach((a) => seenAlertIdsRef.current.add(a.id));
-          if (unseen.length > 0) {
-            setIncomingCallAlert(unseen[0]);
-          }
+          if (unseen.length > 0) setIncomingCallAlert(unseen[0]);
           return;
         }
 
@@ -774,9 +1111,6 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
 
     return () => {
-      unsubPricing();
-      unsubCountryPricing();
-      unsubHosts();
       unsubIncoming();
       unsubUserPayments();
       unsubPrivate();
@@ -786,14 +1120,14 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [authReady, firebaseUser]);
 
-  // Load real admin payouts, ledger, and private host details when verified admin is authenticated in Firebase
+  // Verified Google Admin private collections sync
   useEffect(() => {
-    if (!authReady || !firebaseUser?.emailVerified || firebaseUser.email !== 'a24976150@gmail.com') return;
+    if (!authReady || !isFirebaseAdmin) return;
 
     void Promise.all([
       getDocs(query(collection(db, 'payoutRequests'), limit(50))),
       getDocs(query(collection(db, 'ledgerTransactions'), limit(50))),
-      getDocs(query(collection(db, 'userPrivate'), limit(50))),
+      getDocs(query(collection(db, 'userPrivate'), limit(100))),
       getDocs(query(collection(db, 'callSessions'), limit(200))),
     ])
       .then(([payoutSnap, ledgerSnap, privateSnap, callSnap]) => {
@@ -804,6 +1138,18 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
             mobile: String(v.mobile ?? ''),
             earningsInr: Number(v.earningsInr ?? 0),
           });
+        });
+
+        setHostOverrides((prev) => {
+          const next = { ...prev };
+          privateMap.forEach((info, uid) => {
+            next[uid] = {
+              ...(next[uid] ?? {}),
+              ...(info.mobile ? { mobile: info.mobile } : {}),
+              earningsInr: info.earningsInr,
+            };
+          });
+          return next;
         });
 
         const remotePayouts: PayoutRecord[] = payoutSnap.docs.map((d) => {
@@ -822,6 +1168,10 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
             createdAt: extractTimestampIso(v.createdAt),
             updatedAt: extractTimestampIso(v.updatedAt),
           };
+        });
+        setPayouts((prev) => {
+          const ids = new Set(remotePayouts.map((p) => p.id));
+          return [...remotePayouts, ...prev.filter((p) => !ids.has(p.id))];
         });
 
         const remoteCalls: CallRecord[] = callSnap.docs.map((d) => {
@@ -848,6 +1198,10 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
             updatedAt: extractTimestampIso(v.updatedAt),
           };
         });
+        setCallHistory((prev) => {
+          const ids = new Set(remoteCalls.map((c) => c.id));
+          return [...remoteCalls, ...prev.filter((c) => !ids.has(c.id))];
+        });
 
         const remoteLedger: LedgerRecord[] = ledgerSnap.docs.map((d) => {
           const v = d.data();
@@ -867,36 +1221,17 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
             createdAt: extractTimestampIso(v.createdAt),
           };
         });
-
-        setState((prev) => {
-          const nextOverrides = { ...prev.hostOverrides };
-          privateMap.forEach((info, uid) => {
-            nextOverrides[uid] = {
-              ...(nextOverrides[uid] ?? {}),
-              ...(info.mobile ? { mobile: info.mobile } : {}),
-              earningsInr: info.earningsInr,
-            };
-          });
-          const payoutIds = new Set(remotePayouts.map((p) => p.id));
-          const ledgerIds = new Set(remoteLedger.map((l) => l.id));
-          const callIds = new Set(remoteCalls.map((c) => c.id));
-          return {
-            ...prev,
-            hostOverrides: nextOverrides,
-            payouts: [...remotePayouts, ...prev.payouts.filter((p) => !payoutIds.has(p.id))],
-            ledger: [...remoteLedger, ...prev.ledger.filter((l) => !ledgerIds.has(l.id))],
-            callHistory: [...remoteCalls, ...prev.callHistory.filter((c) => !callIds.has(c.id))],
-          };
+        setLedger((prev) => {
+          const ids = new Set(remoteLedger.map((l) => l.id));
+          return [...remoteLedger, ...prev.filter((l) => !ids.has(l.id))];
         });
       })
       .catch((error) => {
         handleFirestoreError(error, OperationType.LIST, 'payoutRequests');
       });
 
-    // Live Host Payouts (Earning Requests) queue for Super-Admin
-    const adminHostPayoutsQuery = query(collection(db, 'host_payouts'), limit(100));
     const unsubAdminHostPayouts = onSnapshot(
-      adminHostPayoutsQuery,
+      query(collection(db, 'host_payouts'), limit(100)),
       (snap) => {
         const remoteHostPayouts: PayoutRecord[] = snap.docs.map((d) => {
           const v = d.data();
@@ -915,13 +1250,12 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
             updatedAt: extractTimestampIso(v.updatedAt),
           };
         });
-        setState((prev) => {
+        setPayouts((prev) => {
           const remoteMap = new Map(remoteHostPayouts.map((p) => [p.id, p]));
-          const merged = [
+          return [
             ...remoteHostPayouts,
-            ...prev.payouts.filter((p) => !remoteMap.has(p.id)),
+            ...prev.filter((p) => !remoteMap.has(p.id)),
           ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-          return { ...prev, payouts: merged };
         });
       },
       (error) => {
@@ -931,10 +1265,8 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     );
 
-    // Live Payment Verification queue for Super-Admin (bounded to 100 latest requests)
-    const adminPaymentsQuery = query(collection(db, 'payment_requests'), limit(100));
     const unsubAdminPayments = onSnapshot(
-      adminPaymentsQuery,
+      query(collection(db, 'payment_requests'), limit(100)),
       (snap) => {
         const remotePayments: PaymentRequestRecord[] = snap.docs.map((d) => {
           const v = d.data();
@@ -955,13 +1287,12 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
             updatedAt: extractTimestampIso(v.updatedAt),
           };
         });
-        setState((prev) => {
+        setPaymentRequests((prev) => {
           const remoteMap = new Map(remotePayments.map((r) => [r.id, r]));
-          const merged = [
+          return [
             ...remotePayments,
-            ...prev.paymentRequests.filter((r) => !remoteMap.has(r.id)),
+            ...prev.filter((r) => !remoteMap.has(r.id)),
           ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-          return { ...prev, paymentRequests: merged };
         });
       },
       (error) => {
@@ -973,46 +1304,36 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       unsubAdminHostPayouts();
       unsubAdminPayments();
     };
-  }, [authReady, firebaseUser]);
+  }, [authReady, isFirebaseAdmin]);
 
-  // 100% Real Registered Hosts Only (Firestore + all completed real Female accounts, deduplicated by uid)
+  // 100% Global Cloud Firestore Hosts (union of `users` + legacy `publicProfiles`, zero country filter)
   const hosts = useMemo<HostDirectoryItem[]>(() => {
     const map = new Map<string, HostDirectoryItem>();
-    for (const h of state.registeredHosts) {
-      map.set(h.uid, { ...h, ...(state.hostOverrides[h.uid] ?? {}) });
+    for (const h of legacyPublicHosts) {
+      map.set(h.uid, { ...h, ...(hostOverrides[h.uid] ?? {}) });
     }
-    for (const acc of Object.values(state.accounts)) {
-      if (acc.gender === 'Female' && acc.profileCompleted && !acc.isAdmin) {
-        const existing = map.get(acc.uid);
-        const merged: HostDirectoryItem = {
-          uid: acc.uid,
-          name: existing?.name || acc.name || 'Host',
-          age: existing?.age ?? acc.age,
-          gender: 'Female',
-          specialId: existing?.specialId || acc.specialId || '',
-          mobile: existing?.mobile || acc.mobile || acc.guestId || '',
-          photoUrl: existing?.photoUrl || acc.photoUrl || '',
-          city: existing?.city || acc.city || '',
-          languages: existing?.languages || acc.languages || '',
-          isOnline: existing?.isOnline ?? acc.isOnline,
-          kycStatus: existing?.kycStatus ?? acc.kycStatus,
-          isBanned: existing?.isBanned ?? acc.isBanned,
-          earningsInr: existing?.earningsInr ?? acc.earningsInr,
-          totalCalls: existing?.totalCalls ?? acc.totalCalls,
-          rating: existing?.rating ?? 5.0,
-        };
-        map.set(acc.uid, { ...merged, ...(state.hostOverrides[acc.uid] ?? {}) });
+    for (const h of cloudHosts) {
+      map.set(h.uid, { ...h, ...(hostOverrides[h.uid] ?? {}) });
+    }
+    if (currentUser && currentUser.gender === 'Female' && !currentUser.isAdmin) {
+      const existing = map.get(currentUser.uid);
+      if (existing) {
+        map.set(currentUser.uid, {
+          ...existing,
+          ...(hostOverrides[currentUser.uid] ?? {}),
+          isOnline: currentUser.isOnline,
+        });
       }
     }
     return Array.from(map.values());
-  }, [state.registeredHosts, state.accounts, state.hostOverrides]);
+  }, [legacyPublicHosts, cloudHosts, hostOverrides, currentUser]);
 
   const resolvedFriendRequests = useMemo<FriendRequestRecord[]>(() => {
     if (!currentUser) return [];
-    return state.friendRequests.filter(
+    return friendRequests.filter(
       (req) => req.fromUid === currentUser.uid || req.toUid === currentUser.uid
     );
-  }, [state.friendRequests, currentUser]);
+  }, [friendRequests, currentUser]);
 
   const incomingPendingRequests = useMemo(
     () =>
@@ -1080,10 +1401,14 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [resolvedFriendRequests, currentUser, hosts]);
 
   // =========================================================
-  // Authentication Methods
+  // 100% Cloud Firestore Authentication Methods
   // =========================================================
   const registerWithMobile = useCallback(
-    (rawMobile: string, password: string, countryCode: CountryCode) => {
+    async (
+      rawMobile: string,
+      password: string,
+      countryCode: CountryCode
+    ): Promise<{ ok: boolean; error?: string }> => {
       const mobile = normalizeMobile(rawMobile);
       if (mobile.length < 8) {
         return { ok: false, error: 'Enter a valid mobile number (8–10 digits).' };
@@ -1092,230 +1417,411 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { ok: false, error: 'Password must be at least 4 characters.' };
       }
 
-      const existing = Object.values(state.accounts).find((acc) => acc.mobile === mobile);
-      if (existing) {
-        return { ok: false, error: 'Mobile number already registered. Switch to Login.' };
+      const meta = COUNTRIES[countryCode];
+      const mobileKey = getMobileKey(countryCode, mobile);
+
+      try {
+        const authRef = doc(db, 'userAuth', mobileKey);
+        const existingAuth = await getDoc(authRef);
+        if (existingAuth.exists()) {
+          return {
+            ok: false,
+            error: `This ${meta.name} (${meta.dialCode}) number is already registered. Switch to Login.`,
+          };
+        }
+
+        const uid = `usr_${countryCode.toLowerCase()}_${mobile}_${Date.now().toString(36)}`;
+        const passwordHash = await hashPassword(password);
+        const isAdminMobile = mobile === SUPER_ADMIN_MOBILE;
+
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'users', uid), {
+          uid,
+          name: isAdminMobile ? 'Super Admin' : '',
+          age: isAdminMobile ? 28 : 24,
+          gender: 'Male',
+          role: 'user',
+          specialId: '',
+          photoUrl: '',
+          city: meta.name,
+          languages: 'English',
+          countryCode,
+          country: countryCode,
+          dialCode: meta.dialCode,
+          currency: meta.currency,
+          isGuest: false,
+          guestId: '',
+          isOnline: true,
+          kycStatus: 'pending',
+          isBanned: false,
+          diamondBalance: 5,
+          freeMinutesUsed: false,
+          earningsInr: 0,
+          totalCalls: 0,
+          profileCompleted: isAdminMobile,
+          authProvider: 'mobile',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(authRef, {
+          mobileKey,
+          uid,
+          countryCode,
+          passwordHash,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+
+        const nowIso = new Date().toISOString();
+        mobileCacheRef.current = mobile;
+        adminFlagRef.current = isAdminMobile;
+        const createdAccount: UserAccount = {
+          uid,
+          mobile,
+          guestId: '',
+          isGuest: false,
+          isAdmin: isAdminMobile,
+          name: isAdminMobile ? 'Super Admin' : '',
+          age: isAdminMobile ? 28 : 24,
+          gender: 'Male',
+          role: isAdminMobile ? 'admin' : 'user',
+          specialId: '',
+          photoUrl: '',
+          city: meta.name,
+          languages: 'English',
+          countryCode,
+          country: countryCode,
+          dialCode: meta.dialCode,
+          currency: meta.currency,
+          authProvider: 'mobile',
+          diamondBalance: 5,
+          freeMinutesUsed: false,
+          earningsInr: 0,
+          upiId: '',
+          isOnline: true,
+          kycStatus: 'pending',
+          isBanned: false,
+          totalCalls: 0,
+          profileCompleted: isAdminMobile,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        setCurrentUser(createdAccount);
+        persistSessionUid(uid);
+        setCloudError(null);
+        showToast(
+          isAdminMobile
+            ? 'Signed in to Admin Console.'
+            : `${meta.flag} Account saved to Cloud! 5 Free Diamonds added.`
+        );
+        return { ok: true };
+      } catch (error) {
+        const msg = buildCloudErrorMessage(error, 'Could not register account in Cloud Firestore');
+        setCloudError(msg);
+        return { ok: false, error: msg };
       }
-
-      const uid = `usr_${mobile}_${Date.now().toString(36)}`;
-      const isAdmin = mobile === SUPER_ADMIN_MOBILE;
-      const now = new Date().toISOString();
-      const newAccount: UserAccount = {
-        uid,
-        mobile,
-        passwordHash: simpleHash(password),
-        isGuest: false,
-        isAdmin,
-        name: isAdmin ? 'Super Admin' : '',
-        age: isAdmin ? 28 : 24,
-        gender: 'Male',
-        role: isAdmin ? 'admin' : 'user',
-        specialId: '',
-        photoUrl: '',
-        city: '',
-        languages: 'Hindi, English',
-        countryCode,
-        country: countryCode,
-        diamondBalance: 5,
-        freeMinutesUsed: false,
-        earningsInr: 0,
-        upiId: '',
-        isOnline: true,
-        kycStatus: isAdmin ? 'verified' : 'pending',
-        isBanned: false,
-        totalCalls: 0,
-        profileCompleted: isAdmin,
-        createdAt: now,
-        updatedAt: now,
-      };
-
-      setState((prev) => ({
-        ...prev,
-        accounts: { ...prev.accounts, [uid]: newAccount },
-        currentUid: uid,
-      }));
-      showToast(
-        isAdmin
-          ? 'Signed in to Admin Console.'
-          : 'Account created! 5 Free Diamonds (5 mins trial) added.'
-      );
-      return { ok: true };
     },
-    [state.accounts, showToast]
+    [persistSessionUid, showToast]
   );
 
   const loginWithMobile = useCallback(
-    (rawMobile: string, password: string) => {
+    async (
+      rawMobile: string,
+      password: string,
+      countryCode: CountryCode
+    ): Promise<{ ok: boolean; error?: string }> => {
       const mobile = normalizeMobile(rawMobile);
       if (mobile.length < 8) {
         return { ok: false, error: 'Enter a valid mobile number.' };
       }
-      const existing = Object.values(state.accounts).find((acc) => acc.mobile === mobile);
-      if (!existing) {
-        if (mobile === SUPER_ADMIN_MOBILE && password.trim().length >= 4) {
-          return registerWithMobile(mobile, password, 'IN');
+      if (password.trim().length < 4) {
+        return { ok: false, error: 'Enter your password (at least 4 characters).' };
+      }
+
+      const meta = COUNTRIES[countryCode];
+      const mobileKey = getMobileKey(countryCode, mobile);
+
+      try {
+        const authSnap = await getDoc(doc(db, 'userAuth', mobileKey));
+        if (!authSnap.exists()) {
+          return {
+            ok: false,
+            error: `No account found for ${meta.flag} ${meta.dialCode} ${mobile}. Please register first.`,
+          };
         }
-        return { ok: false, error: 'No account found for this number. Please register first.' };
+        const authData = authSnap.data();
+        const expectedHash = await hashPassword(password);
+        if (String(authData.passwordHash ?? '') !== expectedHash) {
+          return { ok: false, error: 'Incorrect password. Please try again.' };
+        }
+
+        const uid = String(authData.uid);
+        const userSnap = await getDoc(doc(db, 'users', uid));
+        if (!userSnap.exists()) {
+          return { ok: false, error: 'Account profile was removed from Cloud Firestore.' };
+        }
+
+        const isAdminMobile = mobile === SUPER_ADMIN_MOBILE;
+        mobileCacheRef.current = mobile;
+        adminFlagRef.current = isAdminMobile;
+        const account = mapDocToUserAccount(userSnap.id, userSnap.data(), {
+          mobile,
+          isAdmin: isAdminMobile,
+        });
+        setCurrentUser(account);
+        persistSessionUid(uid);
+        setCloudError(null);
+        showToast(`Welcome back, ${account.name || 'User'}`);
+        return { ok: true };
+      } catch (error) {
+        const msg = buildCloudErrorMessage(error, 'Could not sign in via Cloud Firestore');
+        setCloudError(msg);
+        return { ok: false, error: msg };
       }
-      if (existing.passwordHash && existing.passwordHash !== simpleHash(password)) {
-        return { ok: false, error: 'Incorrect password. Please try again.' };
-      }
-      setState((prev) => ({ ...prev, currentUid: existing.uid }));
-      showToast(`Welcome back, ${existing.name || 'User'}`);
-      return { ok: true };
     },
-    [state.accounts, registerWithMobile, showToast]
+    [persistSessionUid, showToast]
   );
 
   const loginAsGuest = useCallback(
-    (countryCode: CountryCode) => {
+    async (countryCode: CountryCode): Promise<{ ok: boolean; error?: string }> => {
+      const meta = COUNTRIES[countryCode];
       const guestNum = Math.floor(1000 + Math.random() * 9000);
       const guestId = `GUEST-${guestNum}`;
-      const uid = `guest_${guestNum}_${Date.now().toString(36)}`;
-      const now = new Date().toISOString();
-      const guestAccount: UserAccount = {
-        uid,
-        mobile: '',
-        guestId,
-        isGuest: true,
-        isAdmin: false,
-        name: '',
-        age: 23,
-        gender: 'Male',
-        role: 'user',
-        specialId: '',
-        photoUrl: '',
-        city: '',
-        languages: 'Hindi, English',
-        countryCode,
-        country: countryCode,
-        diamondBalance: 5,
-        freeMinutesUsed: false,
-        earningsInr: 0,
-        upiId: '',
-        isOnline: true,
-        kycStatus: 'pending',
-        isBanned: false,
-        totalCalls: 0,
-        profileCompleted: false,
-        createdAt: now,
-        updatedAt: now,
-      };
-      setState((prev) => ({
-        ...prev,
-        accounts: { ...prev.accounts, [uid]: guestAccount },
-        currentUid: uid,
-      }));
-      showToast(`Entered as ${guestId}. 5 Free Diamonds (5 mins trial) added.`);
+      const uid = `guest_${countryCode.toLowerCase()}_${guestNum}_${Date.now().toString(36)}`;
+
+      try {
+        await setDoc(doc(db, 'users', uid), {
+          uid,
+          name: '',
+          age: 23,
+          gender: 'Male',
+          role: 'user',
+          specialId: '',
+          photoUrl: '',
+          city: meta.name,
+          languages: 'English',
+          countryCode,
+          country: countryCode,
+          dialCode: meta.dialCode,
+          currency: meta.currency,
+          isGuest: true,
+          guestId,
+          isOnline: true,
+          kycStatus: 'pending',
+          isBanned: false,
+          diamondBalance: 5,
+          freeMinutesUsed: false,
+          earningsInr: 0,
+          totalCalls: 0,
+          profileCompleted: false,
+          authProvider: 'guest',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+
+        const nowIso = new Date().toISOString();
+        mobileCacheRef.current = '';
+        adminFlagRef.current = false;
+        const guestAccount: UserAccount = {
+          uid,
+          mobile: '',
+          guestId,
+          isGuest: true,
+          isAdmin: false,
+          name: '',
+          age: 23,
+          gender: 'Male',
+          role: 'user',
+          specialId: '',
+          photoUrl: '',
+          city: meta.name,
+          languages: 'English',
+          countryCode,
+          country: countryCode,
+          dialCode: meta.dialCode,
+          currency: meta.currency,
+          authProvider: 'guest',
+          diamondBalance: 5,
+          freeMinutesUsed: false,
+          earningsInr: 0,
+          upiId: '',
+          isOnline: true,
+          kycStatus: 'pending',
+          isBanned: false,
+          totalCalls: 0,
+          profileCompleted: false,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        setCurrentUser(guestAccount);
+        persistSessionUid(uid);
+        setCloudError(null);
+        showToast(`Entered as ${guestId} (${meta.flag}). 5 Free Diamonds added.`);
+        return { ok: true };
+      } catch (error) {
+        const msg = buildCloudErrorMessage(error, 'Could not create Guest account in Cloud Firestore');
+        setCloudError(msg);
+        return { ok: false, error: msg };
+      }
     },
-    [showToast]
+    [persistSessionUid, showToast]
   );
 
-  const loginWithGoogle = useCallback(async (preferredCountry: CountryCode = 'IN') => {
-    try {
-      const result = await signInWithPopup(auth, googleProvider);
-      const fbUser = result.user;
-      const uid = fbUser.uid;
-      const now = new Date().toISOString();
-
-      let existingPublic: Record<string, unknown> | null = null;
-      let existingPrivate: Record<string, unknown> | null = null;
+  const loginWithGoogle = useCallback(
+    async (preferredCountry: CountryCode = 'IN') => {
       try {
-        const [pubSnap, privSnap] = await Promise.all([
+        const result = await signInWithPopup(auth, googleProvider);
+        const fbUser = result.user;
+        const uid = fbUser.uid;
+        const isGoogleAdmin = Boolean(fbUser.emailVerified && fbUser.email === SUPER_ADMIN_EMAIL);
+
+        const [userSnap, pubSnap, privSnap] = await Promise.all([
+          getDoc(doc(db, 'users', uid)),
           getDoc(doc(db, 'publicProfiles', uid)),
           getDoc(doc(db, 'userPrivate', uid)),
         ]);
-        if (pubSnap.exists()) existingPublic = pubSnap.data();
-        if (privSnap.exists()) existingPrivate = privSnap.data();
-      } catch (err) {
-        handleFirestoreError(err, OperationType.GET, `publicProfiles/${uid}`);
-      }
 
-      const storedMobile = normalizeMobile(String(existingPrivate?.mobile ?? ''));
-      const hasAdminMobile = storedMobile === SUPER_ADMIN_MOBILE;
-      const lockedCountry = (
-        existingPrivate?.country ?? existingPrivate?.countryCode ?? preferredCountry
-      ) as CountryCode;
-      const isNewPrivate = !existingPrivate;
+        const existingUser = userSnap.exists() ? userSnap.data() : null;
+        const existingPublic = pubSnap.exists() ? pubSnap.data() : null;
+        const existingPrivate = privSnap.exists() ? privSnap.data() : null;
 
-      const mergedAccount: UserAccount = {
-        uid,
-        mobile: storedMobile,
-        isGuest: false,
-        isAdmin: hasAdminMobile,
-        name: String(existingPublic?.name ?? fbUser.displayName ?? ''),
-        age: Number(existingPublic?.age ?? 24),
-        gender: (existingPublic?.gender as Gender) ?? 'Male',
-        role: hasAdminMobile
-          ? 'admin'
-          : (existingPublic?.role as UserAccount['role']) ?? 'user',
-        specialId: String(existingPublic?.specialId ?? ''),
-        photoUrl: String(existingPublic?.photoUrl ?? fbUser.photoURL ?? ''),
-        city: String(existingPublic?.city ?? ''),
-        languages: String(existingPublic?.languages ?? 'Hindi, English'),
-        countryCode: lockedCountry,
-        country: lockedCountry,
-        diamondBalance: isNewPrivate ? 5 : Number(existingPrivate?.diamondBalance ?? 0),
-        freeMinutesUsed: isNewPrivate
+        const storedMobile = normalizeMobile(String(existingPrivate?.mobile ?? ''));
+        const hasAdmin = isGoogleAdmin || storedMobile === SUPER_ADMIN_MOBILE;
+        const rawLocked = (existingUser?.countryCode ??
+          existingPrivate?.country ??
+          existingPrivate?.countryCode ??
+          preferredCountry) as CountryCode;
+        const lockedCountry: CountryCode = rawLocked in COUNTRIES ? rawLocked : 'IN';
+        const meta = COUNTRIES[lockedCountry];
+        const isNewUser = !existingUser && !existingPrivate;
+        const resolvedName = String(existingUser?.name ?? existingPublic?.name ?? fbUser.displayName ?? '');
+        const resolvedGender: Gender =
+          (existingUser?.gender ?? existingPublic?.gender) === 'Female' ? 'Female' : 'Male';
+        const resolvedRole: 'user' | 'host' = resolvedGender === 'Female' ? 'host' : 'user';
+        const resolvedDiamonds = isNewUser
+          ? 5
+          : Number(existingUser?.diamondBalance ?? existingPrivate?.diamondBalance ?? 0);
+        const resolvedFreeUsed = isNewUser
           ? false
-          : Boolean(existingPrivate?.freeMinutesUsed ?? Number(existingPrivate?.diamondBalance ?? 0) <= 0),
-        earningsInr: Number(existingPrivate?.earningsInr ?? 0),
-        upiId: String(existingPrivate?.upiId ?? ''),
-        isOnline: Boolean(existingPublic?.isOnline ?? true),
-        kycStatus: (existingPublic?.kycStatus as KycStatus) ?? 'pending',
-        isBanned: Boolean(existingPublic?.isBanned ?? false),
-        totalCalls: Number(existingPublic?.totalCalls ?? 0),
-        profileCompleted: Boolean(existingPublic?.name),
-        createdAt: now,
-        updatedAt: now,
-      };
+          : Boolean(existingUser?.freeMinutesUsed ?? existingPrivate?.freeMinutesUsed ?? resolvedDiamonds <= 0);
+        const resolvedProfileCompleted = Boolean(existingUser?.profileCompleted ?? existingPublic?.name);
 
-      setState((prev) => {
-        let nextRegisteredHosts = prev.registeredHosts;
-        if (mergedAccount.gender === 'Female' && mergedAccount.profileCompleted) {
-          const hostEntry: HostDirectoryItem = {
-            uid: mergedAccount.uid,
-            name: mergedAccount.name || 'Host',
-            age: mergedAccount.age,
-            gender: 'Female',
-            specialId: mergedAccount.specialId,
-            mobile: mergedAccount.mobile || mergedAccount.guestId || '',
-            photoUrl: mergedAccount.photoUrl,
-            city: mergedAccount.city,
-            languages: mergedAccount.languages,
-            isOnline: mergedAccount.isOnline,
-            kycStatus: mergedAccount.kycStatus,
-            isBanned: mergedAccount.isBanned,
-            earningsInr: mergedAccount.earningsInr,
-            totalCalls: mergedAccount.totalCalls,
-            rating: 5.0,
-          };
-          nextRegisteredHosts = [
-            hostEntry,
-            ...prev.registeredHosts.filter((h) => h.uid !== mergedAccount.uid),
-          ];
+        if (!existingUser) {
+          await setDoc(doc(db, 'users', uid), {
+            uid,
+            name: resolvedName.slice(0, 60),
+            age: Number(existingPublic?.age ?? 24),
+            gender: resolvedGender,
+            role: resolvedRole,
+            specialId: String(existingPublic?.specialId ?? ''),
+            photoUrl: String(existingPublic?.photoUrl ?? fbUser.photoURL ?? '').slice(0, 300),
+            city: String(existingPublic?.city ?? meta.name).slice(0, 60),
+            languages: String(existingPublic?.languages ?? 'English').slice(0, 80),
+            countryCode: lockedCountry,
+            country: lockedCountry,
+            dialCode: meta.dialCode,
+            currency: meta.currency,
+            isGuest: false,
+            guestId: '',
+            isOnline: true,
+            kycStatus: 'pending',
+            isBanned: false,
+            diamondBalance: Math.min(isGoogleAdmin ? 1000000 : 5, resolvedDiamonds),
+            freeMinutesUsed: resolvedFreeUsed,
+            earningsInr: 0,
+            totalCalls: 0,
+            profileCompleted: resolvedProfileCompleted,
+            authProvider: 'google',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
         }
-        return {
-          ...prev,
-          accounts: { ...prev.accounts, [uid]: mergedAccount },
-          registeredHosts: nextRegisteredHosts,
-          currentUid: uid,
+
+        if (!existingPrivate) {
+          await setDoc(doc(db, 'userPrivate', uid), {
+            uid,
+            mobile: storedMobile,
+            countryCode: lockedCountry,
+            country: lockedCountry,
+            diamondBalance: resolvedDiamonds,
+            freeMinutesUsed: resolvedFreeUsed,
+            earningsInr: 0,
+            upiId: '',
+            guestId: '',
+            specialId: String(existingPublic?.specialId ?? ''),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        const nowIso = new Date().toISOString();
+        mobileCacheRef.current = storedMobile;
+        adminFlagRef.current = hasAdmin;
+        const mergedAccount: UserAccount = {
+          uid,
+          mobile: storedMobile,
+          guestId: '',
+          isGuest: false,
+          isAdmin: hasAdmin,
+          name: resolvedName,
+          age: Number(existingUser?.age ?? existingPublic?.age ?? 24),
+          gender: resolvedGender,
+          role: hasAdmin ? 'admin' : resolvedRole,
+          specialId: String(existingUser?.specialId ?? existingPublic?.specialId ?? ''),
+          photoUrl: String(existingUser?.photoUrl ?? existingPublic?.photoUrl ?? fbUser.photoURL ?? ''),
+          city: String(existingUser?.city ?? existingPublic?.city ?? meta.name),
+          languages: String(existingUser?.languages ?? existingPublic?.languages ?? 'English'),
+          countryCode: lockedCountry,
+          country: lockedCountry,
+          dialCode: meta.dialCode,
+          currency: meta.currency,
+          authProvider: 'google',
+          diamondBalance: resolvedDiamonds,
+          freeMinutesUsed: resolvedFreeUsed,
+          earningsInr: Number(existingUser?.earningsInr ?? existingPrivate?.earningsInr ?? 0),
+          upiId: String(existingPrivate?.upiId ?? ''),
+          isOnline: Boolean(existingUser?.isOnline ?? existingPublic?.isOnline ?? true),
+          kycStatus: (existingUser?.kycStatus ?? existingPublic?.kycStatus ?? 'pending') as KycStatus,
+          isBanned: Boolean(existingUser?.isBanned ?? existingPublic?.isBanned ?? false),
+          totalCalls: Number(existingUser?.totalCalls ?? existingPublic?.totalCalls ?? 0),
+          profileCompleted: resolvedProfileCompleted,
+          createdAt: existingUser ? extractTimestampIso(existingUser.createdAt) : nowIso,
+          updatedAt: nowIso,
         };
-      });
-      showToast(
-        isNewPrivate
-          ? 'Connected! 5 Free Diamonds (5 mins trial) added.'
-          : 'Connected with Firebase Cloud Sync.'
-      );
-      return { ok: true };
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Google Sign-In cancelled.';
-      return { ok: false, error: msg };
-    }
-  }, [showToast]);
+
+        setCurrentUser(mergedAccount);
+        persistSessionUid(uid);
+        setCloudError(null);
+        showToast(
+          hasAdmin
+            ? 'Signed in as verified Cloud Super-Admin.'
+            : isNewUser
+              ? 'Connected to Cloud! 5 Free Diamonds added.'
+              : 'Connected with Firebase Cloud Sync.'
+        );
+        return { ok: true };
+      } catch (error) {
+        const msg = buildCloudErrorMessage(error, 'Google Sign-In failed');
+        return { ok: false, error: msg };
+      }
+    },
+    [persistSessionUid, showToast]
+  );
 
   const logout = useCallback(async () => {
     setActiveCall(null);
+    mobileCacheRef.current = '';
+    adminFlagRef.current = false;
+    persistSessionUid(null);
+    setCurrentUser(null);
+    setFriendRequests([]);
+    setCallAlerts([]);
+    setIncomingCallAlert(null);
+    setPaymentRequests([]);
+    setPayouts([]);
+    setLedger([]);
+    setCallHistory([]);
     if (auth.currentUser) {
       try {
         await signOut(auth);
@@ -1323,35 +1829,31 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         // Ignore signOut error
       }
     }
-    setState((prev) => ({ ...prev, currentUid: null }));
     showToast('Signed out.');
-  }, [showToast]);
+  }, [persistSessionUid, showToast]);
 
   // =========================================================
-  // Mandatory Profile Setup + Auto Special Host ID for Female
+  // Mandatory Profile Setup -> Direct Cloud Firestore Write
   // =========================================================
   const completeProfileSetup = useCallback(
     async (input: { name: string; age: number; gender: Gender; city?: string; languages?: string }) => {
       if (!currentUser) return;
+      const meta = COUNTRIES[currentUser.countryCode];
       const cleanName = input.name.trim().slice(0, 60);
       const cleanAge = Math.min(99, Math.max(18, Math.round(input.age)));
-      const cleanCity = (input.city?.trim() || currentUser.city || 'India').slice(0, 60);
-      const cleanLanguages = (input.languages?.trim() || 'Hindi, English').slice(0, 80);
+      const cleanCity = (input.city?.trim() || currentUser.city || meta.name).slice(0, 60);
+      const cleanLanguages = (input.languages?.trim() || 'English').slice(0, 80);
 
       let assignedSpecialId = currentUser.specialId;
-      let nextHostNum = state.nextHostNumber;
-
       if (input.gender === 'Female' && !assignedSpecialId) {
-        assignedSpecialId = `TG-${nextHostNum}`;
-        nextHostNum += 1;
+        assignedSpecialId = getNextSpecialHostId(cloudHosts);
       }
 
+      const nextRole: 'user' | 'host' = input.gender === 'Female' ? 'host' : 'user';
       const isAdmin = isSuperAdminAccount(currentUser);
-      const nextRole = isAdmin ? 'admin' : input.gender === 'Female' ? 'host' : 'user';
-      const now = new Date().toISOString();
 
-      const updatedUser: UserAccount = {
-        ...currentUser,
+      // Write directly to Cloud Firestore `users/{uid}` first (fail loudly on error — no fake local save!)
+      await updateDoc(doc(db, 'users', currentUser.uid), {
         name: cleanName,
         age: cleanAge,
         gender: input.gender,
@@ -1359,121 +1861,71 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         specialId: input.gender === 'Female' ? assignedSpecialId : '',
         city: cleanCity,
         languages: cleanLanguages,
-        profileCompleted: true,
         isOnline: true,
-        updatedAt: now,
-      };
-
-      setState((prev) => {
-        let nextRegisteredHosts = prev.registeredHosts;
-        if (input.gender === 'Female') {
-          const hostEntry: HostDirectoryItem = {
-            uid: updatedUser.uid,
-            name: updatedUser.name,
-            age: updatedUser.age,
-            gender: 'Female',
-            specialId: updatedUser.specialId,
-            mobile: updatedUser.mobile || updatedUser.guestId || 'Unlinked',
-            photoUrl: updatedUser.photoUrl,
-            city: updatedUser.city,
-            languages: updatedUser.languages,
-            isOnline: true,
-            kycStatus: updatedUser.kycStatus,
-            isBanned: false,
-            earningsInr: updatedUser.earningsInr,
-            totalCalls: updatedUser.totalCalls,
-            rating: 5.0,
-          };
-          nextRegisteredHosts = [
-            hostEntry,
-            ...prev.registeredHosts.filter((h) => h.uid !== updatedUser.uid),
-          ];
-        }
-        return {
-          ...prev,
-          nextHostNumber: nextHostNum,
-          accounts: { ...prev.accounts, [updatedUser.uid]: updatedUser },
-          registeredHosts: nextRegisteredHosts,
-        };
+        profileCompleted: true,
+        updatedAt: serverTimestamp(),
       });
 
-      // Persist to Firestore if authenticated via Firebase
-      if (auth.currentUser && auth.currentUser.uid === updatedUser.uid && auth.currentUser.emailVerified) {
-        try {
-          const pubRef = doc(db, 'publicProfiles', updatedUser.uid);
-          const privRef = doc(db, 'userPrivate', updatedUser.uid);
-          const pubSnap = await getDoc(pubRef);
-
-          if (pubSnap.exists()) {
-            await updateDoc(pubRef, {
-              name: updatedUser.name,
-              age: updatedUser.age,
-              gender: updatedUser.gender,
-              role: updatedUser.gender === 'Female' ? 'host' : 'user',
-              specialId: updatedUser.specialId,
-              photoUrl: updatedUser.photoUrl.slice(0, 300),
-              city: updatedUser.city,
-              languages: updatedUser.languages,
-              isOnline: updatedUser.isOnline,
-              updatedAt: serverTimestamp(),
-            });
-          } else {
-            await setDoc(pubRef, {
-              uid: updatedUser.uid,
-              name: updatedUser.name,
-              age: updatedUser.age,
-              gender: updatedUser.gender,
-              role: updatedUser.gender === 'Female' ? 'host' : 'user',
-              specialId: updatedUser.specialId,
-              photoUrl: updatedUser.photoUrl.slice(0, 300),
-              city: updatedUser.city,
-              languages: updatedUser.languages,
-              isOnline: updatedUser.isOnline,
-              kycStatus: 'pending',
-              isBanned: false,
-              totalCalls: 0,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          }
-
-          const privSnap = await getDoc(privRef);
-          if (privSnap.exists()) {
-            await updateDoc(privRef, {
-              mobile: updatedUser.mobile,
-              diamondBalance: updatedUser.diamondBalance,
-              freeMinutesUsed: updatedUser.freeMinutesUsed,
-              specialId: updatedUser.specialId,
-              updatedAt: serverTimestamp(),
-            });
-          } else {
-            await setDoc(privRef, {
-              uid: updatedUser.uid,
-              mobile: updatedUser.mobile,
-              countryCode: updatedUser.countryCode,
-              country: updatedUser.countryCode,
-              diamondBalance: updatedUser.diamondBalance,
-              freeMinutesUsed: updatedUser.freeMinutesUsed,
-              earningsInr: 0,
-              upiId: updatedUser.upiId,
-              guestId: updatedUser.guestId ?? '',
-              specialId: updatedUser.specialId,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          }
-        } catch (error) {
-          handleFirestoreError(error, OperationType.WRITE, `publicProfiles/${updatedUser.uid}`);
+      // Also keep publicProfiles / userPrivate mirrored for verified Google sessions
+      if (auth.currentUser && auth.currentUser.uid === currentUser.uid && auth.currentUser.emailVerified) {
+        const pubRef = doc(db, 'publicProfiles', currentUser.uid);
+        const pubSnap = await getDoc(pubRef);
+        if (pubSnap.exists()) {
+          await updateDoc(pubRef, {
+            name: cleanName,
+            age: cleanAge,
+            gender: input.gender,
+            role: nextRole,
+            specialId: input.gender === 'Female' ? assignedSpecialId : '',
+            photoUrl: currentUser.photoUrl.slice(0, 300),
+            city: cleanCity,
+            languages: cleanLanguages,
+            isOnline: true,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(pubRef, {
+            uid: currentUser.uid,
+            name: cleanName,
+            age: cleanAge,
+            gender: input.gender,
+            role: nextRole,
+            specialId: input.gender === 'Female' ? assignedSpecialId : '',
+            photoUrl: currentUser.photoUrl.slice(0, 300),
+            city: cleanCity,
+            languages: cleanLanguages,
+            isOnline: true,
+            kycStatus: 'pending',
+            isBanned: false,
+            totalCalls: 0,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
         }
       }
 
+      const updatedUser: UserAccount = {
+        ...currentUser,
+        name: cleanName,
+        age: cleanAge,
+        gender: input.gender,
+        role: isAdmin ? 'admin' : nextRole,
+        specialId: input.gender === 'Female' ? assignedSpecialId : '',
+        city: cleanCity,
+        languages: cleanLanguages,
+        profileCompleted: true,
+        isOnline: true,
+        updatedAt: new Date().toISOString(),
+      };
+      setCurrentUser(updatedUser);
+
       if (input.gender === 'Female') {
-        showToast(`Host profile ready! Special Host ID: ${assignedSpecialId}`);
+        showToast(`Host profile saved to Cloud! Special Host ID: ${assignedSpecialId}`);
       } else {
-        showToast(`Profile saved, ${cleanName}.`);
+        showToast(`Profile saved to Cloud, ${cleanName}.`);
       }
     },
-    [currentUser, state.nextHostNumber, showToast]
+    [currentUser, cloudHosts, showToast]
   );
 
   // Country is permanently locked to the user's registration country after login
@@ -1489,102 +1941,74 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const toggleHostDuty = useCallback(async () => {
     if (!currentUser) return;
     const nextOnline = !currentUser.isOnline;
-    const updated = { ...currentUser, isOnline: nextOnline, updatedAt: new Date().toISOString() };
-    setState((prev) => ({
-      ...prev,
-      accounts: { ...prev.accounts, [updated.uid]: updated },
-      hostOverrides: {
-        ...prev.hostOverrides,
-        [updated.uid]: { ...(prev.hostOverrides[updated.uid] ?? {}), isOnline: nextOnline },
-      },
-    }));
-    if (auth.currentUser && auth.currentUser.uid === updated.uid && auth.currentUser.emailVerified) {
-      try {
-        await updateDoc(doc(db, 'publicProfiles', updated.uid), {
-          isOnline: nextOnline,
-          updatedAt: serverTimestamp(),
-        });
-      } catch (error) {
-        handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${updated.uid}`);
+    try {
+      await updateDoc(doc(db, 'users', currentUser.uid), {
+        isOnline: nextOnline,
+        updatedAt: serverTimestamp(),
+      });
+      if (auth.currentUser && auth.currentUser.uid === currentUser.uid && auth.currentUser.emailVerified) {
+        const pubRef = doc(db, 'publicProfiles', currentUser.uid);
+        const pubSnap = await getDoc(pubRef);
+        if (pubSnap.exists()) {
+          await updateDoc(pubRef, {
+            isOnline: nextOnline,
+            updatedAt: serverTimestamp(),
+          });
+        }
       }
+      setCurrentUser((prev) =>
+        prev ? { ...prev, isOnline: nextOnline, updatedAt: new Date().toISOString() } : prev
+      );
+      showToast(nextOnline ? 'You are now Online.' : 'You are now Offline.');
+    } catch (error) {
+      showToast(buildCloudErrorMessage(error, 'Could not update duty status in Cloud Firestore'));
     }
-    showToast(nextOnline ? 'You are now Online.' : 'You are now Offline.');
   }, [currentUser, showToast]);
 
   const rechargeDiamonds = useCallback(
     async (packMultiplier: number, _countryCode: CountryCode) => {
       if (!currentUser) return;
+      if (!cloudSynced) {
+        showToast('Sign in with Google to record verified recharges.');
+        return;
+      }
       const lockedCountry = currentUser.countryCode;
-      const diamondsToAdd = getCountryPackSize(lockedCountry, state.pricing) * packMultiplier;
-      const localPrice = getCountryPackPrice(lockedCountry, state.pricing) * packMultiplier;
+      const diamondsToAdd = getCountryPackSize(lockedCountry, pricing) * packMultiplier;
+      const localPrice = getCountryPackPrice(lockedCountry, pricing) * packMultiplier;
       const countryMeta = COUNTRIES[lockedCountry];
       const amountInr = Number((localPrice * countryMeta.inrExchangeRate).toFixed(2));
       const estimatedAdminShare = Number(
-        Math.max(0, amountInr - diamondsToAdd * state.pricing.hostRateInrPerMin).toFixed(2)
+        Math.max(0, amountInr - diamondsToAdd * pricing.hostRateInrPerMin).toFixed(2)
       );
-
-      const nextBalance = currentUser.diamondBalance + diamondsToAdd;
-      const now = new Date().toISOString();
       const txId = `tx_${Date.now().toString(36)}_${Math.floor(Math.random() * 999)}`;
+      const userName = (currentUser.name || currentUser.guestId || currentUser.mobile || 'TopG User').slice(0, 60);
 
-      const ledgerItem: LedgerRecord = {
-        id: txId,
-        userUid: currentUser.uid,
-        userName: currentUser.name || currentUser.guestId || currentUser.mobile || 'TopG User',
-        type: 'recharge',
-        countryCode: lockedCountry,
-        currency: countryMeta.currency,
-        amountLocal: localPrice,
-        amountInr,
-        diamonds: diamondsToAdd,
-        hostEarnedInr: 0,
-        adminProfitInr: estimatedAdminShare,
-        note: `${countryMeta.name} ${diamondsToAdd} Diamonds Pack`,
-        createdAt: now,
-      };
-
-      setState((prev) => ({
-        ...prev,
-        accounts: {
-          ...prev.accounts,
-          [currentUser.uid]: {
-            ...currentUser,
-            diamondBalance: nextBalance,
-            updatedAt: now,
-          },
-        },
-        ledger: [ledgerItem, ...prev.ledger],
-      }));
-
-      if (auth.currentUser && auth.currentUser.uid === currentUser.uid && auth.currentUser.emailVerified) {
-        try {
-          await Promise.all([
-            updateDoc(doc(db, 'userPrivate', currentUser.uid), {
-              diamondBalance: nextBalance,
-              updatedAt: serverTimestamp(),
-            }),
-            setDoc(doc(db, 'ledgerTransactions', txId), {
-              userUid: currentUser.uid,
-              userName: ledgerItem.userName.slice(0, 60),
-              type: 'recharge',
-              countryCode: lockedCountry,
-              currency: countryMeta.currency,
-              amountLocal: localPrice,
-              amountInr,
-              diamonds: diamondsToAdd,
-              hostEarnedInr: 0,
-              adminProfitInr: estimatedAdminShare,
-              createdAt: serverTimestamp(),
-            }),
-          ]);
-        } catch (error) {
-          handleFirestoreError(error, OperationType.WRITE, `ledgerTransactions/${txId}`);
-        }
+      try {
+        await Promise.all([
+          updateDoc(doc(db, 'userPrivate', currentUser.uid), {
+            diamondBalance: increment(diamondsToAdd),
+            updatedAt: serverTimestamp(),
+          }),
+          setDoc(doc(db, 'ledgerTransactions', txId), {
+            userUid: currentUser.uid,
+            userName,
+            type: 'recharge',
+            countryCode: lockedCountry,
+            currency: countryMeta.currency,
+            amountLocal: localPrice,
+            amountInr,
+            diamonds: diamondsToAdd,
+            hostEarnedInr: 0,
+            adminProfitInr: estimatedAdminShare,
+            createdAt: serverTimestamp(),
+          }),
+        ]);
+        showToast(`Added ${diamondsToAdd} Diamonds.`);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, `ledgerTransactions/${txId}`);
       }
-
-      showToast(`Added ${diamondsToAdd} Diamonds. Balance: ${nextBalance}`);
     },
-    [currentUser, state.pricing, showToast]
+    [currentUser, cloudSynced, pricing, showToast]
   );
 
   // =========================================================
@@ -1600,76 +2024,73 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!currentUser) {
         return { ok: false, error: 'Please sign in first.' };
       }
+      if (!auth.currentUser || !auth.currentUser.emailVerified) {
+        return {
+          ok: false,
+          error: 'Please continue with Google sign-in to submit verified UPI UTR payments.',
+        };
+      }
 
       const cleanUtr = input.utr.replace(/\D/g, '').trim();
       if (!/^\d{12}$/.test(cleanUtr)) {
         return { ok: false, error: 'Please enter a valid 12-digit numeric UPI UTR / Reference Number.' };
       }
 
-      // 1. Instant local duplicate UTR guard
-      const localDuplicate = state.paymentRequests.some((req) => req.utr === cleanUtr);
-      if (localDuplicate) {
-        return { ok: false, error: 'This UTR number has already been used.' };
-      }
-
       const lockedCountry = currentUser.countryCode;
-      const diamonds = getCountryPackSize(lockedCountry, state.pricing) * input.packMultiplier;
-      const localPrice = getCountryPackPrice(lockedCountry, state.pricing) * input.packMultiplier;
+      const diamonds = getCountryPackSize(lockedCountry, pricing) * input.packMultiplier;
+      const localPrice = getCountryPackPrice(lockedCountry, pricing) * input.packMultiplier;
       const countryMeta = COUNTRIES[lockedCountry];
       const amountInr = Number((localPrice * countryMeta.inrExchangeRate).toFixed(2));
       const cleanNote = (input.paymentTimeNote ?? '').trim().slice(0, 80);
       const userName = (currentUser.name || currentUser.guestId || currentUser.mobile || 'TopG User').slice(0, 60);
       const userMobile = (currentUser.mobile || currentUser.guestId || 'Unlinked').slice(0, 32);
 
-      // 2. Live Firebase Firestore anti-fraud duplicate UTR check & atomic write
-      if (auth.currentUser && auth.currentUser.uid === currentUser.uid && auth.currentUser.emailVerified) {
-        try {
-          const [usedSnap, ownDupSnap] = await Promise.all([
-            getDoc(doc(db, 'usedUtrs', cleanUtr)),
-            getDocs(
-              query(
-                collection(db, 'payment_requests'),
-                where('userUid', '==', currentUser.uid),
-                where('utr', '==', cleanUtr),
-                limit(1)
-              )
-            ),
-          ]);
+      try {
+        const [usedSnap, ownDupSnap] = await Promise.all([
+          getDoc(doc(db, 'usedUtrs', cleanUtr)),
+          getDocs(
+            query(
+              collection(db, 'payment_requests'),
+              where('userUid', '==', currentUser.uid),
+              where('utr', '==', cleanUtr),
+              limit(1)
+            )
+          ),
+        ]);
 
-          if (usedSnap.exists() || !ownDupSnap.empty) {
-            return { ok: false, error: 'This UTR number has already been used.' };
-          }
-
-          const batch = writeBatch(db);
-          batch.set(doc(db, 'payment_requests', cleanUtr), {
-            utr: cleanUtr,
-            userUid: currentUser.uid,
-            userName,
-            userMobile,
-            countryCode: lockedCountry,
-            currency: countryMeta.currency,
-            amountLocal: localPrice,
-            amountInr,
-            diamonds,
-            paymentTimeNote: cleanNote,
-            status: 'pending',
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-          batch.set(doc(db, 'usedUtrs', cleanUtr), {
-            utr: cleanUtr,
-            createdAt: serverTimestamp(),
-          });
-          await batch.commit();
-        } catch (error) {
-          const code = String((error as { code?: string })?.code ?? '');
-          const msg = String(error);
-          if (code === 'already-exists' || code === 'permission-denied' || msg.includes('already-exists')) {
-            return { ok: false, error: 'This UTR number has already been used.' };
-          }
-          handleFirestoreError(error, OperationType.CREATE, `payment_requests/${cleanUtr}`);
-          return { ok: false, error: 'Could not verify UTR right now. Please try again.' };
+        if (usedSnap.exists() || !ownDupSnap.empty) {
+          return { ok: false, error: 'This UTR number has already been used.' };
         }
+
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'payment_requests', cleanUtr), {
+          utr: cleanUtr,
+          userUid: currentUser.uid,
+          userName,
+          userMobile,
+          countryCode: lockedCountry,
+          currency: countryMeta.currency,
+          amountLocal: localPrice,
+          amountInr,
+          diamonds,
+          paymentTimeNote: cleanNote,
+          status: 'pending',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'usedUtrs', cleanUtr), {
+          utr: cleanUtr,
+          createdAt: serverTimestamp(),
+        });
+        await batch.commit();
+      } catch (error) {
+        const code = String((error as { code?: string })?.code ?? '');
+        const msg = String(error);
+        if (code === 'already-exists' || code === 'permission-denied' || msg.includes('already-exists')) {
+          return { ok: false, error: 'This UTR number has already been used.' };
+        }
+        handleFirestoreError(error, OperationType.CREATE, `payment_requests/${cleanUtr}`);
+        return { ok: false, error: 'Could not verify UTR right now. Please try again.' };
       }
 
       const nowIso = new Date().toISOString();
@@ -1689,19 +2110,10 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         createdAt: nowIso,
         updatedAt: nowIso,
       };
-
-      setState((prev) => ({
-        ...prev,
-        paymentRequests: [
-          record,
-          ...prev.paymentRequests.filter((r) => r.id !== cleanUtr),
-        ],
-      }));
-
       showToast(`UTR ${cleanUtr} submitted for verification.`);
       return { ok: true, record };
     },
-    [currentUser, state.paymentRequests, state.pricing, showToast]
+    [currentUser, pricing, showToast]
   );
 
   // =========================================================
@@ -1724,8 +2136,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const sendFriendRequest = useCallback(
     async (host: HostDirectoryItem) => {
-      if (!currentUser) return;
-      if (host.uid === currentUser.uid) return;
+      if (!currentUser || host.uid === currentUser.uid) return;
       const currentStatus = getFriendStatusWith(host.uid);
       if (currentStatus === 'accepted') {
         showToast(`You and ${host.name} are already friends.`);
@@ -1735,155 +2146,118 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         showToast(`Friend request already sent to ${host.name}.`);
         return;
       }
-
-      const now = new Date().toISOString();
-      const reqId = `fr_${Date.now().toString(36)}_${Math.floor(Math.random() * 9999)}`;
-      const newReq: FriendRequestRecord = {
-        id: reqId,
-        fromUid: currentUser.uid,
-        fromName: currentUser.name || currentUser.guestId || 'Member',
-        fromAge: currentUser.age,
-        fromGender: currentUser.gender,
-        fromSpecialId: currentUser.specialId,
-        fromPhotoUrl: currentUser.photoUrl,
-        toUid: host.uid,
-        toName: host.name,
-        toAge: host.age,
-        toGender: 'Female',
-        toSpecialId: host.specialId,
-        toPhotoUrl: host.photoUrl,
-        status: 'pending',
-        createdAt: now,
-        updatedAt: now,
-      };
-
-      setState((prev) => ({
-        ...prev,
-        friendRequests: [newReq, ...prev.friendRequests],
-      }));
-
-      if (auth.currentUser && auth.currentUser.uid === currentUser.uid && auth.currentUser.emailVerified) {
-        try {
-          await setDoc(doc(db, 'friendRequests', reqId), {
-            fromUid: newReq.fromUid,
-            fromName: newReq.fromName.slice(0, 60),
-            fromAge: newReq.fromAge,
-            fromGender: newReq.fromGender,
-            fromSpecialId: newReq.fromSpecialId,
-            toUid: newReq.toUid,
-            toName: newReq.toName.slice(0, 60),
-            toSpecialId: newReq.toSpecialId,
-            status: 'pending',
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        } catch (error) {
-          handleFirestoreError(error, OperationType.CREATE, `friendRequests/${reqId}`);
-        }
+      if (!auth.currentUser || !auth.currentUser.emailVerified) {
+        showToast('Sign in with Google to send cross-device friend requests.');
+        return;
       }
 
-      showToast(`Friend request sent to ${host.name}.`);
+      const reqId = `fr_${Date.now().toString(36)}_${Math.floor(Math.random() * 9999)}`;
+      try {
+        await setDoc(doc(db, 'friendRequests', reqId), {
+          fromUid: currentUser.uid,
+          fromName: (currentUser.name || currentUser.guestId || 'Member').slice(0, 60),
+          fromAge: currentUser.age,
+          fromGender: currentUser.gender,
+          fromSpecialId: currentUser.specialId || '',
+          toUid: host.uid,
+          toName: host.name.slice(0, 60),
+          toSpecialId: host.specialId || '',
+          status: 'pending',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        showToast(`Friend request sent to ${host.name}.`);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, `friendRequests/${reqId}`);
+      }
     },
     [currentUser, getFriendStatusWith, showToast]
   );
 
   const respondFriendRequest = useCallback(
     async (requestId: string, decision: 'accepted' | 'rejected') => {
-      if (!currentUser) return;
-      const now = new Date().toISOString();
-      setState((prev) => ({
-        ...prev,
-        friendRequests: prev.friendRequests.map((r) =>
-          r.id === requestId ? { ...r, status: decision, updatedAt: now } : r
-        ),
-      }));
-
-      if (auth.currentUser && auth.currentUser.emailVerified) {
-        try {
-          await updateDoc(doc(db, 'friendRequests', requestId), {
-            status: decision,
-            updatedAt: serverTimestamp(),
-          });
-        } catch (error) {
-          handleFirestoreError(error, OperationType.UPDATE, `friendRequests/${requestId}`);
-        }
+      if (!currentUser || !auth.currentUser?.emailVerified) return;
+      try {
+        await updateDoc(doc(db, 'friendRequests', requestId), {
+          status: decision,
+          updatedAt: serverTimestamp(),
+        });
+        showToast(decision === 'accepted' ? 'Friend request accepted.' : 'Friend request declined.');
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `friendRequests/${requestId}`);
       }
-
-      showToast(
-        decision === 'accepted' ? 'Friend request accepted.' : 'Friend request declined.'
-      );
     },
     [currentUser, showToast]
   );
 
   // =========================================================
-  // Host Notification / Call Alert System (Firestore + Push)
+  // Host Notification / Incoming Call Ring Alert System (Global `call_alerts`)
   // =========================================================
   const sendCallAlert = useCallback(
     async (
       host: HostDirectoryItem,
       alertType: 'notification' | 'call'
     ): Promise<{ ok: boolean; error?: string }> => {
-      if (!currentUser) {
-        return { ok: false, error: 'Please sign in first.' };
-      }
-      if (host.uid === currentUser.uid) {
-        return { ok: false, error: 'Cannot send an alert to yourself.' };
-      }
-      if (host.isBanned) {
-        return { ok: false, error: 'This Host is currently unavailable.' };
-      }
+      if (!currentUser) return { ok: false, error: 'Please sign in first.' };
+      if (host.uid === currentUser.uid) return { ok: false, error: 'Cannot send an alert to yourself.' };
+      if (host.isBanned) return { ok: false, error: 'This Host is currently unavailable.' };
 
       const callerName = (currentUser.name || currentUser.guestId || 'TopG Member').slice(0, 60);
       const alertId = `alert_${Date.now().toString(36)}_${Math.floor(Math.random() * 9999)}`;
+      const callKind: 'voice' | 'video' | 'notification' =
+        alertType === 'call' ? 'voice' : 'notification';
       const message = (
         alertType === 'call'
-          ? `${callerName} is requesting a live call with you on TopG.`
+          ? `${callerName} is ringing you for a live call on TopG.`
           : `${callerName} sent you a notification to come online on TopG.`
-      ).slice(0, 160);
-      const nowIso = new Date().toISOString();
+      ).slice(0, 180);
 
-      const record: CallAlertRecord = {
-        id: alertId,
-        callerUid: currentUser.uid,
-        callerName,
-        callerGender: currentUser.gender,
-        hostUid: host.uid,
-        hostName: host.name.slice(0, 60),
-        hostSpecialId: host.specialId || '',
-        alertType,
-        message,
-        seen: false,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      };
+      try {
+        // Primary global real-time alert collection (works for Mobile, Guest, and Google users!)
+        await setDoc(doc(db, 'call_alerts', alertId), {
+          callerUid: currentUser.uid,
+          callerName,
+          callerGender: currentUser.gender,
+          callerCountryCode: currentUser.countryCode,
+          hostUid: host.uid,
+          hostName: host.name.slice(0, 60),
+          hostSpecialId: host.specialId || '',
+          alertType,
+          callType: callKind,
+          roomId: '',
+          message,
+          seen: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
 
-      setCallAlerts((prev) => [record, ...prev]);
-
-      if (auth.currentUser && auth.currentUser.uid === currentUser.uid && auth.currentUser.emailVerified) {
-        try {
-          await setDoc(doc(db, 'callAlerts', alertId), {
-            callerUid: record.callerUid,
-            callerName: record.callerName,
-            callerGender: record.callerGender,
-            hostUid: record.hostUid,
-            hostName: record.hostName,
-            hostSpecialId: record.hostSpecialId,
-            alertType: record.alertType,
-            message: record.message,
+        // Mirror to legacy `callAlerts` when verified Google auth is active
+        if (auth.currentUser && auth.currentUser.uid === currentUser.uid && auth.currentUser.emailVerified) {
+          void setDoc(doc(db, 'callAlerts', alertId), {
+            callerUid: currentUser.uid,
+            callerName,
+            callerGender: currentUser.gender,
+            hostUid: host.uid,
+            hostName: host.name.slice(0, 60),
+            hostSpecialId: host.specialId || '',
+            alertType,
+            message: message.slice(0, 160),
             seen: false,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
-          });
-        } catch (error) {
-          handleFirestoreError(error, OperationType.CREATE, `callAlerts/${alertId}`);
-          return { ok: false, error: 'Could not deliver alert right now. Please try again.' };
+          }).catch(() => undefined);
         }
+      } catch (error) {
+        console.warn('call_alerts write error:', error);
+        return {
+          ok: false,
+          error: buildCloudErrorMessage(error, 'Could not deliver alert right now'),
+        };
       }
 
       showToast(
         alertType === 'call'
-          ? `Call alert sent to ${host.name}.`
+          ? `Ringing ${host.name}...`
           : `Notification sent to ${host.name}.`
       );
       return { ok: true };
@@ -1894,6 +2268,15 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const dismissIncomingAlert = useCallback(async (alertId: string) => {
     setCallAlerts((prev) => prev.map((a) => (a.id === alertId ? { ...a, seen: true } : a)));
     setIncomingCallAlert((curr) => (curr?.id === alertId ? null : curr));
+
+    try {
+      await updateDoc(doc(db, 'call_alerts', alertId), {
+        seen: true,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Ignore if alert came strictly from legacy callAlerts or was already dismissed
+    }
 
     if (auth.currentUser && auth.currentUser.emailVerified) {
       try {
@@ -1922,8 +2305,9 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       const callId = `call_${Date.now().toString(36)}_${Math.floor(Math.random() * 999)}`;
+      const alertId = `ring_${callId}`;
       const roomId = `topg_${(host.specialId || 'HOST').replace(/[^a-zA-Z0-9]/g, '')}_${Math.floor(100000 + Math.random() * 900000)}`;
-      const effectiveCallType: CallType = state.pricing.videoCallingEnabled ? callType : 'voice';
+      const effectiveCallType: CallType = pricing.videoCallingEnabled ? callType : 'voice';
 
       setActiveCall({
         callId,
@@ -1934,6 +2318,28 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         diamondsUsed: 0,
         hostEarnedInr: 0,
         adminProfitInr: 0,
+      });
+
+      // Immediately dispatch a real-time Incoming Call ring alert to the Host globally
+      const callerName = (currentUser.name || currentUser.guestId || 'TopG Caller').slice(0, 60);
+      const callLabel = effectiveCallType === 'video' ? 'Video Call' : 'Voice Call';
+      void setDoc(doc(db, 'call_alerts', alertId), {
+        callerUid: currentUser.uid,
+        callerName,
+        callerGender: currentUser.gender,
+        callerCountryCode: currentUser.countryCode,
+        hostUid: host.uid,
+        hostName: host.name.slice(0, 60),
+        hostSpecialId: host.specialId || '',
+        alertType: 'call',
+        callType: effectiveCallType,
+        roomId,
+        message: `${callerName} is starting a live ${callLabel} with you on TopG.`.slice(0, 180),
+        seen: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }).catch((error) => {
+        console.warn('call_alerts ring dispatch note:', error);
       });
 
       if (auth.currentUser && auth.currentUser.uid === currentUser.uid && auth.currentUser.emailVerified) {
@@ -1960,7 +2366,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       return { ok: true };
     },
-    [currentUser, state.pricing.videoCallingEnabled]
+    [currentUser, pricing.videoCallingEnabled]
   );
 
   const recordCallMinuteTick = useCallback((): { endedDueToZeroBalance: boolean; remainingDiamonds: number } => {
@@ -1968,56 +2374,35 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { endedDueToZeroBalance: true, remainingDiamonds: 0 };
     }
     if (currentUser.gender === 'Female') {
-      // Female Hosts receive and return calls 100% free — never deduct Diamonds
       return {
         endedDueToZeroBalance: false,
         remainingDiamonds: latestBalanceRef.current,
       };
     }
-    const econ = calculateMinuteEconomics(currentUser.countryCode, state.pricing);
+
+    const econ = calculateMinuteEconomics(currentUser.countryCode, pricing);
     const nextDiamonds = Math.max(0, latestBalanceRef.current - 1);
     const nextFreeMinutesUsed = latestFreeUsedRef.current || nextDiamonds <= 0;
     latestBalanceRef.current = nextDiamonds;
     latestFreeUsedRef.current = nextFreeMinutesUsed;
-    const now = new Date().toISOString();
 
-    setState((prev) => {
-      const acc = prev.accounts[currentUser.uid];
-      if (!acc) return prev;
-      const updatedAcc: UserAccount = {
-        ...acc,
-        diamondBalance: nextDiamonds,
-        freeMinutesUsed: nextFreeMinutesUsed,
-        updatedAt: now,
-      };
-      const hostCurrentOverride = prev.hostOverrides[activeCall.host.uid] ?? {};
-      const existingHost = prev.registeredHosts.find((h) => h.uid === activeCall.host.uid);
-      const prevHostEarnings = hostCurrentOverride.earningsInr ?? existingHost?.earningsInr ?? 0;
+    setCurrentUser((prev) =>
+      prev
+        ? {
+            ...prev,
+            diamondBalance: nextDiamonds,
+            freeMinutesUsed: nextFreeMinutesUsed,
+            updatedAt: new Date().toISOString(),
+          }
+        : prev
+    );
 
-      const hostAcc = prev.accounts[activeCall.host.uid];
-      const nextAccounts: Record<string, UserAccount> = {
-        ...prev.accounts,
-        [currentUser.uid]: updatedAcc,
-      };
-      if (hostAcc) {
-        nextAccounts[activeCall.host.uid] = {
-          ...hostAcc,
-          earningsInr: Number((hostAcc.earningsInr + econ.hostEarnedInr).toFixed(2)),
-          updatedAt: now,
-        };
-      }
-
-      return {
-        ...prev,
-        accounts: nextAccounts,
-        hostOverrides: {
-          ...prev.hostOverrides,
-          [activeCall.host.uid]: {
-            ...hostCurrentOverride,
-            earningsInr: Number((prevHostEarnings + econ.hostEarnedInr).toFixed(2)),
-          },
-        },
-      };
+    void updateDoc(doc(db, 'users', currentUser.uid), {
+      diamondBalance: nextDiamonds,
+      freeMinutesUsed: nextFreeMinutesUsed,
+      updatedAt: serverTimestamp(),
+    }).catch((error) => {
+      console.warn('users balance tick sync note:', error);
     });
 
     if (auth.currentUser && auth.currentUser.uid === currentUser.uid && auth.currentUser.emailVerified) {
@@ -2047,7 +2432,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       endedDueToZeroBalance: nextDiamonds <= 0,
       remainingDiamonds: nextDiamonds,
     };
-  }, [currentUser, activeCall, state.pricing]);
+  }, [currentUser, activeCall, pricing]);
 
   const endActiveCall = useCallback(
     async (durationSeconds: number) => {
@@ -2056,84 +2441,22 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
 
-      const now = new Date().toISOString();
-      const countryMeta = COUNTRIES[currentUser.countryCode];
-      const econ = calculateMinuteEconomics(currentUser.countryCode, state.pricing);
-
-      const finalCall: CallRecord = {
-        id: activeCall.callId,
-        roomId: activeCall.roomId,
-        callerUid: currentUser.uid,
-        callerName: currentUser.name || currentUser.guestId || 'User',
-        callerAge: currentUser.age,
-        callerGender: currentUser.gender,
-        hostUid: activeCall.host.uid,
-        hostName: activeCall.host.name,
-        hostSpecialId: activeCall.host.specialId,
-        hostPhotoUrl: activeCall.host.photoUrl,
-        callType: activeCall.callType,
-        countryCode: currentUser.countryCode,
-        durationSeconds,
-        diamondsDeducted: activeCall.diamondsUsed,
-        hostEarnedInr: activeCall.hostEarnedInr,
-        adminProfitInr: activeCall.adminProfitInr,
-        status: 'ended',
-        createdAt: new Date(activeCall.startedAt).toISOString(),
-        updatedAt: now,
-      };
-
-      const billingTx: LedgerRecord | null =
-        activeCall.diamondsUsed > 0
-          ? {
-              id: `tx_call_${Date.now().toString(36)}`,
-              userUid: currentUser.uid,
-              userName: finalCall.callerName,
-              type: 'call_billing',
-              countryCode: currentUser.countryCode,
-              currency: countryMeta.currency,
-              amountLocal: Number((activeCall.diamondsUsed * econ.perDiamondLocal).toFixed(2)),
-              amountInr: Number((activeCall.diamondsUsed * econ.perDiamondInr).toFixed(2)),
-              diamonds: activeCall.diamondsUsed,
-              hostEarnedInr: activeCall.hostEarnedInr,
-              adminProfitInr: activeCall.adminProfitInr,
-              note: `${activeCall.diamondsUsed} min ${activeCall.callType === 'video' ? 'Video' : 'Voice'} call with ${activeCall.host.name} (${activeCall.host.specialId})`,
-              createdAt: now,
-            }
-          : null;
-
-      setState((prev) => {
-        const hostOv = prev.hostOverrides[activeCall.host.uid] ?? {};
-        const prevCalls = hostOv.totalCalls ?? activeCall.host.totalCalls;
-        const acc = prev.accounts[currentUser.uid];
-        return {
-          ...prev,
-          accounts: acc
-            ? {
-                ...prev.accounts,
-                [currentUser.uid]: {
-                  ...acc,
-                  totalCalls: acc.totalCalls + 1,
-                  updatedAt: now,
-                },
-              }
-            : prev.accounts,
-          hostOverrides: {
-            ...prev.hostOverrides,
-            [activeCall.host.uid]: {
-              ...hostOv,
-              totalCalls: prevCalls + 1,
-            },
-          },
-          callHistory: [finalCall, ...prev.callHistory],
-          ledger: billingTx ? [billingTx, ...prev.ledger] : prev.ledger,
-        };
-      });
-
       const endedCallCopy = activeCall;
       setActiveCall(null);
 
-      if (auth.currentUser && auth.currentUser.uid === currentUser.uid && auth.currentUser.emailVerified) {
-        try {
+      try {
+        await updateDoc(doc(db, 'users', currentUser.uid), {
+          totalCalls: increment(1),
+          ...(currentUser.gender !== 'Female'
+            ? {
+                diamondBalance: latestBalanceRef.current,
+                freeMinutesUsed: latestFreeUsedRef.current,
+              }
+            : {}),
+          updatedAt: serverTimestamp(),
+        });
+
+        if (auth.currentUser && auth.currentUser.uid === currentUser.uid && auth.currentUser.emailVerified) {
           const writes: Promise<unknown>[] = [
             updateDoc(doc(db, 'callSessions', endedCallCopy.callId), {
               durationSeconds,
@@ -2154,12 +2477,12 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
             );
           }
           await Promise.all(writes);
-        } catch (error) {
-          handleFirestoreError(error, OperationType.UPDATE, `callSessions/${endedCallCopy.callId}`);
         }
+      } catch (error) {
+        console.warn('endActiveCall sync note:', error);
       }
     },
-    [currentUser, activeCall, state.pricing]
+    [currentUser, activeCall]
   );
 
   // =========================================================
@@ -2172,6 +2495,10 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
       payoutMethod: 'upi' | 'bank' = 'upi'
     ) => {
       if (!currentUser) return { ok: false, error: 'Please sign in first.' };
+      if (!auth.currentUser || !auth.currentUser.emailVerified) {
+        return { ok: false, error: 'Please verify with Google to submit a Cloud payout request.' };
+      }
+
       const cleanDetails = payoutDetails.trim().slice(0, 160);
       if (payoutMethod === 'upi') {
         if (!cleanDetails.includes('@') || cleanDetails.length < 5) {
@@ -2181,7 +2508,7 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { ok: false, error: 'Enter valid Bank Account Number & IFSC details.' };
       }
 
-      const pendingTotal = state.payouts
+      const pendingTotal = payouts
         .filter(
           (p) =>
             p.status === 'pending' &&
@@ -2201,728 +2528,346 @@ export const TopGProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
       }
 
-      const now = new Date().toISOString();
       const payoutId = `hp_${Date.now().toString(36)}_${Math.floor(Math.random() * 999)}`;
       const mobile = (currentUser.mobile || currentUser.guestId || 'Unlinked').slice(0, 32);
-      const record: PayoutRecord = {
-        id: payoutId,
-        hostUid: currentUser.uid,
-        hostName: (currentUser.name || 'Host').slice(0, 60),
-        hostSpecialId: currentUser.specialId || '',
-        mobile,
-        payoutMethod,
-        upiId: cleanDetails,
-        amountInr,
-        status: 'pending',
-        createdAt: now,
-        updatedAt: now,
-      };
 
-      // Do NOT deduct balance yet — balance is deducted when Super-Admin clicks "Mark as Paid (Deduct Balance)"
-      setState((prev) => ({
-        ...prev,
-        accounts: {
-          ...prev.accounts,
-          [currentUser.uid]: {
-            ...currentUser,
-            upiId: payoutMethod === 'upi' ? cleanDetails : currentUser.upiId,
-            updatedAt: now,
-          },
-        },
-        payouts: [record, ...prev.payouts],
-      }));
-
-      if (auth.currentUser && auth.currentUser.uid === currentUser.uid && auth.currentUser.emailVerified) {
-        try {
-          await setDoc(doc(db, 'host_payouts', payoutId), {
-            hostUid: record.hostUid,
-            hostName: record.hostName,
-            hostSpecialId: record.hostSpecialId,
-            mobile: record.mobile,
-            payoutMethod,
-            upiId: cleanDetails,
-            amountInr,
-            status: 'pending',
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        } catch (error) {
-          handleFirestoreError(error, OperationType.CREATE, `host_payouts/${payoutId}`);
-        }
+      try {
+        await setDoc(doc(db, 'host_payouts', payoutId), {
+          hostUid: currentUser.uid,
+          hostName: (currentUser.name || 'Host').slice(0, 60),
+          hostSpecialId: currentUser.specialId || '',
+          mobile,
+          payoutMethod,
+          upiId: cleanDetails,
+          amountInr,
+          status: 'pending',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        showToast(`Payout request of ₹${amountInr} submitted.`);
+        return { ok: true };
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, `host_payouts/${payoutId}`);
+        return { ok: false, error: 'Could not submit payout request. Please try again.' };
       }
-
-      showToast(`Payout request of ₹${amountInr} submitted.`);
-      return { ok: true };
     },
-    [currentUser, state.payouts, showToast]
+    [currentUser, payouts, showToast]
   );
 
   // =========================================================
-  // Super-Admin Controllers (Strictly authorized admin only)
+  // Super-Admin Controllers (Strictly authorized Cloud Admin)
   // =========================================================
+  const requireVerifiedAdmin = useCallback(() => {
+    if (!isFirebaseAdmin) {
+      showToast('Click "Verify Admin with Google" above to save changes to Cloud Firestore.');
+      return false;
+    }
+    return true;
+  }, [isFirebaseAdmin, showToast]);
+
   const adminUpdatePricing = useCallback(
     async (nextPricing: Omit<PricingConfig, 'updatedAt'>) => {
-      if (!isSuperAdminAccount(currentUser)) return;
-      const normalizedCanadaPrice = Number(nextPricing.canadaPriceCad ?? state.pricing.canadaPriceCad ?? 1.49);
-      const normalizedCanadaPack = Math.max(
-        1,
-        Math.round(Number(nextPricing.canadaPackSize ?? state.pricing.canadaPackSize ?? 10))
-      );
-      const normalizedPhPrice = Number(
-        nextPricing.philippinesPricePhp ?? state.pricing.philippinesPricePhp ?? 55
-      );
-      const normalizedPhPack = Math.max(
-        1,
-        Math.round(Number(nextPricing.philippinesPackSize ?? state.pricing.philippinesPackSize ?? 10))
-      );
-      const normalizedUsPrice = Number(
-        nextPricing.americaPriceUsd ?? state.pricing.americaPriceUsd ?? 0.99
-      );
-      const normalizedUsPack = Math.max(
-        1,
-        Math.round(Number(nextPricing.americaPackSize ?? state.pricing.americaPackSize ?? 10))
-      );
-      const normalizedEgPrice = Number(
-        nextPricing.egyptPriceEgp ?? state.pricing.egyptPriceEgp ?? 49
-      );
-      const normalizedEgPack = Math.max(
-        1,
-        Math.round(Number(nextPricing.egyptPackSize ?? state.pricing.egyptPackSize ?? 10))
-      );
-      const normalizedDePrice = Number(
-        nextPricing.germanyPriceEur ?? state.pricing.germanyPriceEur ?? 0.99
-      );
-      const normalizedDePack = Math.max(
-        1,
-        Math.round(Number(nextPricing.germanyPackSize ?? state.pricing.germanyPackSize ?? 10))
-      );
-      const normalizedGbPrice = Number(
-        nextPricing.ukPriceGbp ?? state.pricing.ukPriceGbp ?? 0.79
-      );
-      const normalizedGbPack = Math.max(
-        1,
-        Math.round(Number(nextPricing.ukPackSize ?? state.pricing.ukPackSize ?? 10))
-      );
-      const normalizedFrPrice = Number(
-        nextPricing.francePriceEur ?? state.pricing.francePriceEur ?? 0.99
-      );
-      const normalizedFrPack = Math.max(
-        1,
-        Math.round(Number(nextPricing.francePackSize ?? state.pricing.francePackSize ?? 10))
-      );
-      const normalizedBrPrice = Number(
-        nextPricing.brazilPriceBrl ?? state.pricing.brazilPriceBrl ?? 4.99
-      );
-      const normalizedBrPack = Math.max(
-        1,
-        Math.round(Number(nextPricing.brazilPackSize ?? state.pricing.brazilPackSize ?? 10))
-      );
-      const normalizedNgPrice = Number(
-        nextPricing.nigeriaPriceNgn ?? state.pricing.nigeriaPriceNgn ?? 1490
-      );
-      const normalizedNgPack = Math.max(
-        1,
-        Math.round(Number(nextPricing.nigeriaPackSize ?? state.pricing.nigeriaPackSize ?? 10))
-      );
-      const normalizedTzPrice = Number(
-        nextPricing.tanzaniaPriceTzs ?? state.pricing.tanzaniaPriceTzs ?? 2490
-      );
-      const normalizedTzPack = Math.max(
-        1,
-        Math.round(Number(nextPricing.tanzaniaPackSize ?? state.pricing.tanzaniaPackSize ?? 10))
-      );
+      if (!isSuperAdminAccount(currentUser) || !requireVerifiedAdmin()) return;
+
       const payload = {
         ...nextPricing,
-        canadaPriceCad: normalizedCanadaPrice,
-        canadaPackSize: normalizedCanadaPack,
-        philippinesPricePhp: normalizedPhPrice,
-        philippinesPackSize: normalizedPhPack,
-        americaPriceUsd: normalizedUsPrice,
-        americaPackSize: normalizedUsPack,
-        egyptPriceEgp: normalizedEgPrice,
-        egyptPackSize: normalizedEgPack,
-        germanyPriceEur: normalizedDePrice,
-        germanyPackSize: normalizedDePack,
-        ukPriceGbp: normalizedGbPrice,
-        ukPackSize: normalizedGbPack,
-        francePriceEur: normalizedFrPrice,
-        francePackSize: normalizedFrPack,
-        brazilPriceBrl: normalizedBrPrice,
-        brazilPackSize: normalizedBrPack,
-        nigeriaPriceNgn: normalizedNgPrice,
-        nigeriaPackSize: normalizedNgPack,
-        tanzaniaPriceTzs: normalizedTzPrice,
-        tanzaniaPackSize: normalizedTzPack,
-        videoCallingEnabled: Boolean(
-          nextPricing.videoCallingEnabled ?? state.pricing.videoCallingEnabled ?? false
-        ),
+        canadaPriceCad: Number(nextPricing.canadaPriceCad ?? pricing.canadaPriceCad ?? 1.49),
+        canadaPackSize: Math.max(1, Math.round(Number(nextPricing.canadaPackSize ?? pricing.canadaPackSize ?? 10))),
+        philippinesPricePhp: Number(nextPricing.philippinesPricePhp ?? pricing.philippinesPricePhp ?? 55),
+        philippinesPackSize: Math.max(1, Math.round(Number(nextPricing.philippinesPackSize ?? pricing.philippinesPackSize ?? 10))),
+        americaPriceUsd: Number(nextPricing.americaPriceUsd ?? pricing.americaPriceUsd ?? 0.99),
+        americaPackSize: Math.max(1, Math.round(Number(nextPricing.americaPackSize ?? pricing.americaPackSize ?? 10))),
+        egyptPriceEgp: Number(nextPricing.egyptPriceEgp ?? pricing.egyptPriceEgp ?? 49),
+        egyptPackSize: Math.max(1, Math.round(Number(nextPricing.egyptPackSize ?? pricing.egyptPackSize ?? 10))),
+        germanyPriceEur: Number(nextPricing.germanyPriceEur ?? pricing.germanyPriceEur ?? 0.99),
+        germanyPackSize: Math.max(1, Math.round(Number(nextPricing.germanyPackSize ?? pricing.germanyPackSize ?? 10))),
+        ukPriceGbp: Number(nextPricing.ukPriceGbp ?? pricing.ukPriceGbp ?? 0.79),
+        ukPackSize: Math.max(1, Math.round(Number(nextPricing.ukPackSize ?? pricing.ukPackSize ?? 10))),
+        francePriceEur: Number(nextPricing.francePriceEur ?? pricing.francePriceEur ?? 0.99),
+        francePackSize: Math.max(1, Math.round(Number(nextPricing.francePackSize ?? pricing.francePackSize ?? 10))),
+        brazilPriceBrl: Number(nextPricing.brazilPriceBrl ?? pricing.brazilPriceBrl ?? 4.99),
+        brazilPackSize: Math.max(1, Math.round(Number(nextPricing.brazilPackSize ?? pricing.brazilPackSize ?? 10))),
+        nigeriaPriceNgn: Number(nextPricing.nigeriaPriceNgn ?? pricing.nigeriaPriceNgn ?? 1490),
+        nigeriaPackSize: Math.max(1, Math.round(Number(nextPricing.nigeriaPackSize ?? pricing.nigeriaPackSize ?? 10))),
+        tanzaniaPriceTzs: Number(nextPricing.tanzaniaPriceTzs ?? pricing.tanzaniaPriceTzs ?? 2490),
+        tanzaniaPackSize: Math.max(1, Math.round(Number(nextPricing.tanzaniaPackSize ?? pricing.tanzaniaPackSize ?? 10))),
+        videoCallingEnabled: Boolean(nextPricing.videoCallingEnabled ?? pricing.videoCallingEnabled ?? false),
       };
-      const updated: PricingConfig = {
-        ...payload,
-        updatedAt: new Date().toISOString(),
-      };
-      setState((prev) => ({ ...prev, pricing: updated }));
 
-      if (auth.currentUser && auth.currentUser.emailVerified && auth.currentUser.email === 'a24976150@gmail.com') {
-        try {
-          await Promise.all([
-            setDoc(doc(db, 'appConfig', 'pricing'), {
-              ...payload,
-              updatedAt: serverTimestamp(),
-            }),
-            setDoc(doc(db, 'country_pricing', 'CA'), {
-              countryCode: 'CA',
-              currency: 'CAD',
-              packSize: normalizedCanadaPack,
-              price: normalizedCanadaPrice,
-              updatedAt: serverTimestamp(),
-            }),
-            setDoc(doc(db, 'country_pricing', 'PH'), {
-              countryCode: 'PH',
-              currency: 'PHP',
-              packSize: normalizedPhPack,
-              price: normalizedPhPrice,
-              updatedAt: serverTimestamp(),
-            }),
-            setDoc(doc(db, 'country_pricing', 'US'), {
-              countryCode: 'US',
-              currency: 'USD',
-              packSize: normalizedUsPack,
-              price: normalizedUsPrice,
-              updatedAt: serverTimestamp(),
-            }),
-            setDoc(doc(db, 'country_pricing', 'EG'), {
-              countryCode: 'EG',
-              currency: 'EGP',
-              packSize: normalizedEgPack,
-              price: normalizedEgPrice,
-              updatedAt: serverTimestamp(),
-            }),
-            setDoc(doc(db, 'country_pricing', 'DE'), {
-              countryCode: 'DE',
-              currency: 'EUR',
-              packSize: normalizedDePack,
-              price: normalizedDePrice,
-              updatedAt: serverTimestamp(),
-            }),
-            setDoc(doc(db, 'country_pricing', 'GB'), {
-              countryCode: 'GB',
-              currency: 'GBP',
-              packSize: normalizedGbPack,
-              price: normalizedGbPrice,
-              updatedAt: serverTimestamp(),
-            }),
-            setDoc(doc(db, 'country_pricing', 'FR'), {
-              countryCode: 'FR',
-              currency: 'EUR',
-              packSize: normalizedFrPack,
-              price: normalizedFrPrice,
-              updatedAt: serverTimestamp(),
-            }),
-            setDoc(doc(db, 'country_pricing', 'BR'), {
-              countryCode: 'BR',
-              currency: 'BRL',
-              packSize: normalizedBrPack,
-              price: normalizedBrPrice,
-              updatedAt: serverTimestamp(),
-            }),
-            setDoc(doc(db, 'country_pricing', 'NG'), {
-              countryCode: 'NG',
-              currency: 'NGN',
-              packSize: normalizedNgPack,
-              price: normalizedNgPrice,
-              updatedAt: serverTimestamp(),
-            }),
-            setDoc(doc(db, 'country_pricing', 'TZ'), {
-              countryCode: 'TZ',
-              currency: 'TZS',
-              packSize: normalizedTzPack,
-              price: normalizedTzPrice,
-              updatedAt: serverTimestamp(),
-            }),
-          ]);
-        } catch (error) {
-          handleFirestoreError(error, OperationType.WRITE, 'appConfig/pricing');
-        }
+      try {
+        await Promise.all([
+          setDoc(doc(db, 'appConfig', 'pricing'), { ...payload, updatedAt: serverTimestamp() }),
+          setDoc(doc(db, 'country_pricing', 'CA'), { countryCode: 'CA', currency: 'CAD', packSize: payload.canadaPackSize, price: payload.canadaPriceCad, updatedAt: serverTimestamp() }),
+          setDoc(doc(db, 'country_pricing', 'PH'), { countryCode: 'PH', currency: 'PHP', packSize: payload.philippinesPackSize, price: payload.philippinesPricePhp, updatedAt: serverTimestamp() }),
+          setDoc(doc(db, 'country_pricing', 'US'), { countryCode: 'US', currency: 'USD', packSize: payload.americaPackSize, price: payload.americaPriceUsd, updatedAt: serverTimestamp() }),
+          setDoc(doc(db, 'country_pricing', 'EG'), { countryCode: 'EG', currency: 'EGP', packSize: payload.egyptPackSize, price: payload.egyptPriceEgp, updatedAt: serverTimestamp() }),
+          setDoc(doc(db, 'country_pricing', 'DE'), { countryCode: 'DE', currency: 'EUR', packSize: payload.germanyPackSize, price: payload.germanyPriceEur, updatedAt: serverTimestamp() }),
+          setDoc(doc(db, 'country_pricing', 'GB'), { countryCode: 'GB', currency: 'GBP', packSize: payload.ukPackSize, price: payload.ukPriceGbp, updatedAt: serverTimestamp() }),
+          setDoc(doc(db, 'country_pricing', 'FR'), { countryCode: 'FR', currency: 'EUR', packSize: payload.francePackSize, price: payload.francePriceEur, updatedAt: serverTimestamp() }),
+          setDoc(doc(db, 'country_pricing', 'BR'), { countryCode: 'BR', currency: 'BRL', packSize: payload.brazilPackSize, price: payload.brazilPriceBrl, updatedAt: serverTimestamp() }),
+          setDoc(doc(db, 'country_pricing', 'NG'), { countryCode: 'NG', currency: 'NGN', packSize: payload.nigeriaPackSize, price: payload.nigeriaPriceNgn, updatedAt: serverTimestamp() }),
+          setDoc(doc(db, 'country_pricing', 'TZ'), { countryCode: 'TZ', currency: 'TZS', packSize: payload.tanzaniaPackSize, price: payload.tanzaniaPriceTzs, updatedAt: serverTimestamp() }),
+        ]);
+        showToast('Live Diamond pack & multi-country prices updated in Cloud Firestore.');
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, 'appConfig/pricing');
       }
-
-      showToast('Live Diamond pack & multi-country prices updated.');
     },
-    [
-      currentUser,
-      state.pricing.canadaPriceCad,
-      state.pricing.canadaPackSize,
-      state.pricing.philippinesPricePhp,
-      state.pricing.philippinesPackSize,
-      state.pricing.americaPriceUsd,
-      state.pricing.americaPackSize,
-      state.pricing.egyptPriceEgp,
-      state.pricing.egyptPackSize,
-      state.pricing.germanyPriceEur,
-      state.pricing.germanyPackSize,
-      state.pricing.ukPriceGbp,
-      state.pricing.ukPackSize,
-      state.pricing.francePriceEur,
-      state.pricing.francePackSize,
-      state.pricing.brazilPriceBrl,
-      state.pricing.brazilPackSize,
-      state.pricing.nigeriaPriceNgn,
-      state.pricing.nigeriaPackSize,
-      state.pricing.tanzaniaPriceTzs,
-      state.pricing.tanzaniaPackSize,
-      state.pricing.videoCallingEnabled,
-      showToast,
-    ]
+    [currentUser, requireVerifiedAdmin, pricing, showToast]
   );
 
   const adminSetVideoCalling = useCallback(
     async (enabled: boolean) => {
-      if (!isSuperAdminAccount(currentUser)) return;
-      const nowIso = new Date().toISOString();
+      if (!isSuperAdminAccount(currentUser) || !requireVerifiedAdmin()) return;
       const payload = {
-        diamondPackSize: Math.max(1, Number(state.pricing.diamondPackSize) || 10),
-        indiaPriceInr: Math.max(1, Number(state.pricing.indiaPriceInr) || 35),
-        saudiPriceSar: Math.max(1, Number(state.pricing.saudiPriceSar) || 3),
-        uaePriceAed: Math.max(1, Number(state.pricing.uaePriceAed) || 3),
-        qatarPriceQar: Math.max(1, Number(state.pricing.qatarPriceQar) || 3),
-        canadaPriceCad: Number(state.pricing.canadaPriceCad ?? 1.49),
-        canadaPackSize: Math.max(1, Math.round(Number(state.pricing.canadaPackSize ?? 10))),
-        philippinesPricePhp: Number(state.pricing.philippinesPricePhp ?? 55),
-        philippinesPackSize: Math.max(1, Math.round(Number(state.pricing.philippinesPackSize ?? 10))),
-        americaPriceUsd: Number(state.pricing.americaPriceUsd ?? 0.99),
-        americaPackSize: Math.max(1, Math.round(Number(state.pricing.americaPackSize ?? 10))),
-        egyptPriceEgp: Number(state.pricing.egyptPriceEgp ?? 49),
-        egyptPackSize: Math.max(1, Math.round(Number(state.pricing.egyptPackSize ?? 10))),
-        germanyPriceEur: Number(state.pricing.germanyPriceEur ?? 0.99),
-        germanyPackSize: Math.max(1, Math.round(Number(state.pricing.germanyPackSize ?? 10))),
-        ukPriceGbp: Number(state.pricing.ukPriceGbp ?? 0.79),
-        ukPackSize: Math.max(1, Math.round(Number(state.pricing.ukPackSize ?? 10))),
-        francePriceEur: Number(state.pricing.francePriceEur ?? 0.99),
-        francePackSize: Math.max(1, Math.round(Number(state.pricing.francePackSize ?? 10))),
-        brazilPriceBrl: Number(state.pricing.brazilPriceBrl ?? 4.99),
-        brazilPackSize: Math.max(1, Math.round(Number(state.pricing.brazilPackSize ?? 10))),
-        nigeriaPriceNgn: Number(state.pricing.nigeriaPriceNgn ?? 1490),
-        nigeriaPackSize: Math.max(1, Math.round(Number(state.pricing.nigeriaPackSize ?? 10))),
-        tanzaniaPriceTzs: Number(state.pricing.tanzaniaPriceTzs ?? 2490),
-        tanzaniaPackSize: Math.max(1, Math.round(Number(state.pricing.tanzaniaPackSize ?? 10))),
-        hostRateInrPerMin: Math.max(0.5, Number(state.pricing.hostRateInrPerMin) || 3),
+        diamondPackSize: Math.max(1, Number(pricing.diamondPackSize) || 10),
+        indiaPriceInr: Math.max(1, Number(pricing.indiaPriceInr) || 35),
+        saudiPriceSar: Math.max(1, Number(pricing.saudiPriceSar) || 3),
+        uaePriceAed: Math.max(1, Number(pricing.uaePriceAed) || 3),
+        qatarPriceQar: Math.max(1, Number(pricing.qatarPriceQar) || 3),
+        canadaPriceCad: Number(pricing.canadaPriceCad ?? 1.49),
+        canadaPackSize: Math.max(1, Math.round(Number(pricing.canadaPackSize ?? 10))),
+        philippinesPricePhp: Number(pricing.philippinesPricePhp ?? 55),
+        philippinesPackSize: Math.max(1, Math.round(Number(pricing.philippinesPackSize ?? 10))),
+        americaPriceUsd: Number(pricing.americaPriceUsd ?? 0.99),
+        americaPackSize: Math.max(1, Math.round(Number(pricing.americaPackSize ?? 10))),
+        egyptPriceEgp: Number(pricing.egyptPriceEgp ?? 49),
+        egyptPackSize: Math.max(1, Math.round(Number(pricing.egyptPackSize ?? 10))),
+        germanyPriceEur: Number(pricing.germanyPriceEur ?? 0.99),
+        germanyPackSize: Math.max(1, Math.round(Number(pricing.germanyPackSize ?? 10))),
+        ukPriceGbp: Number(pricing.ukPriceGbp ?? 0.79),
+        ukPackSize: Math.max(1, Math.round(Number(pricing.ukPackSize ?? 10))),
+        francePriceEur: Number(pricing.francePriceEur ?? 0.99),
+        francePackSize: Math.max(1, Math.round(Number(pricing.francePackSize ?? 10))),
+        brazilPriceBrl: Number(pricing.brazilPriceBrl ?? 4.99),
+        brazilPackSize: Math.max(1, Math.round(Number(pricing.brazilPackSize ?? 10))),
+        nigeriaPriceNgn: Number(pricing.nigeriaPriceNgn ?? 1490),
+        nigeriaPackSize: Math.max(1, Math.round(Number(pricing.nigeriaPackSize ?? 10))),
+        tanzaniaPriceTzs: Number(pricing.tanzaniaPriceTzs ?? 2490),
+        tanzaniaPackSize: Math.max(1, Math.round(Number(pricing.tanzaniaPackSize ?? 10))),
+        hostRateInrPerMin: Math.max(0.5, Number(pricing.hostRateInrPerMin) || 3),
         videoCallingEnabled: Boolean(enabled),
       };
 
-      setState((prev) => ({
-        ...prev,
-        pricing: {
-          ...prev.pricing,
+      try {
+        await setDoc(doc(db, 'appConfig', 'pricing'), {
           ...payload,
-          updatedAt: nowIso,
-        },
-      }));
-
-      if (auth.currentUser && auth.currentUser.emailVerified && auth.currentUser.email === 'a24976150@gmail.com') {
-        try {
-          await setDoc(doc(db, 'appConfig', 'pricing'), {
-            ...payload,
-            updatedAt: serverTimestamp(),
-          });
-        } catch (error) {
-          handleFirestoreError(error, OperationType.WRITE, 'appConfig/pricing');
-        }
+          updatedAt: serverTimestamp(),
+        });
+        showToast(
+          enabled
+            ? 'Video calling turned ON and is now visible in the app.'
+            : 'Video calling turned OFF and is now hidden in the app.'
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, 'appConfig/pricing');
       }
-
-      showToast(
-        enabled
-          ? 'Video calling turned ON and is now visible in the app.'
-          : 'Video calling turned OFF and is now hidden in the app.'
-      );
     },
-    [currentUser, state.pricing, showToast]
+    [currentUser, requireVerifiedAdmin, pricing, showToast]
   );
 
   const adminSaveCountryPricing = useCallback(
     async (countryCode: CountryCode, input: { packSize: number; price: number }) => {
-      if (!isSuperAdminAccount(currentUser)) return;
+      if (!isSuperAdminAccount(currentUser) || !requireVerifiedAdmin()) return;
       const meta = COUNTRIES[countryCode];
       const cleanPack = Math.max(1, Math.min(10000, Math.round(Number(input.packSize) || 10)));
       const cleanPrice = Number(Math.max(0.01, Math.min(100000, Number(input.price) || 0.01)).toFixed(2));
-      const nowIso = new Date().toISOString();
-
-      setState((prev) => {
-        const nextPricing: PricingConfig = {
-          ...prev.pricing,
-          updatedAt: nowIso,
-        };
-        if (countryCode === 'CA') {
-          nextPricing.canadaPackSize = cleanPack;
-          nextPricing.canadaPriceCad = cleanPrice;
-        } else if (countryCode === 'PH') {
-          nextPricing.philippinesPackSize = cleanPack;
-          nextPricing.philippinesPricePhp = cleanPrice;
-        } else if (countryCode === 'US') {
-          nextPricing.americaPackSize = cleanPack;
-          nextPricing.americaPriceUsd = cleanPrice;
-        } else if (countryCode === 'EG') {
-          nextPricing.egyptPackSize = cleanPack;
-          nextPricing.egyptPriceEgp = cleanPrice;
-        } else if (countryCode === 'DE') {
-          nextPricing.germanyPackSize = cleanPack;
-          nextPricing.germanyPriceEur = cleanPrice;
-        } else if (countryCode === 'GB') {
-          nextPricing.ukPackSize = cleanPack;
-          nextPricing.ukPriceGbp = cleanPrice;
-        } else if (countryCode === 'FR') {
-          nextPricing.francePackSize = cleanPack;
-          nextPricing.francePriceEur = cleanPrice;
-        } else if (countryCode === 'BR') {
-          nextPricing.brazilPackSize = cleanPack;
-          nextPricing.brazilPriceBrl = cleanPrice;
-        } else if (countryCode === 'NG') {
-          nextPricing.nigeriaPackSize = cleanPack;
-          nextPricing.nigeriaPriceNgn = cleanPrice;
-        } else if (countryCode === 'TZ') {
-          nextPricing.tanzaniaPackSize = cleanPack;
-          nextPricing.tanzaniaPriceTzs = cleanPrice;
-        } else if (countryCode === 'IN') {
-          nextPricing.indiaPriceInr = cleanPrice;
-          nextPricing.diamondPackSize = cleanPack;
-        } else if (countryCode === 'SA') {
-          nextPricing.saudiPriceSar = cleanPrice;
-          nextPricing.diamondPackSize = cleanPack;
-        } else if (countryCode === 'AE') {
-          nextPricing.uaePriceAed = cleanPrice;
-          nextPricing.diamondPackSize = cleanPack;
-        } else if (countryCode === 'QA') {
-          nextPricing.qatarPriceQar = cleanPrice;
-          nextPricing.diamondPackSize = cleanPack;
-        }
-        return { ...prev, pricing: nextPricing };
-      });
-
-      if (auth.currentUser && auth.currentUser.emailVerified && auth.currentUser.email === 'a24976150@gmail.com') {
-        try {
-          await setDoc(doc(db, 'country_pricing', countryCode), {
-            countryCode,
-            currency: meta.currency,
-            packSize: cleanPack,
-            price: cleanPrice,
-            updatedAt: serverTimestamp(),
-          });
-        } catch (error) {
-          handleFirestoreError(error, OperationType.WRITE, `country_pricing/${countryCode}`);
-        }
+      try {
+        await setDoc(doc(db, 'country_pricing', countryCode), {
+          countryCode,
+          currency: meta.currency,
+          packSize: cleanPack,
+          price: cleanPrice,
+          updatedAt: serverTimestamp(),
+        });
+        showToast(
+          `${meta.flag} ${meta.name} pricing saved: ${cleanPack} 💎 = ${formatLocalPrice(countryCode, cleanPrice)}`
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, `country_pricing/${countryCode}`);
       }
-
-      showToast(
-        `${meta.flag} ${meta.name} pricing saved: ${cleanPack} 💎 = ${formatLocalPrice(countryCode, cleanPrice)}`
-      );
     },
-    [currentUser, showToast]
+    [currentUser, requireVerifiedAdmin, showToast]
   );
 
   const adminUpdateHostStatus = useCallback(
     async (hostUid: string, updates: { kycStatus?: KycStatus; isBanned?: boolean; isOnline?: boolean }) => {
-      if (!isSuperAdminAccount(currentUser)) return;
-      setState((prev) => {
-        const nextOv = {
-          ...(prev.hostOverrides[hostUid] ?? {}),
-          ...updates,
-        };
-        const acc = prev.accounts[hostUid];
-        return {
-          ...prev,
-          hostOverrides: {
-            ...prev.hostOverrides,
-            [hostUid]: nextOv,
-          },
-          accounts: acc
-            ? {
-                ...prev.accounts,
-                [hostUid]: {
-                  ...acc,
-                  kycStatus: updates.kycStatus ?? acc.kycStatus,
-                  isBanned: updates.isBanned ?? acc.isBanned,
-                  isOnline: updates.isOnline ?? acc.isOnline,
-                  updatedAt: new Date().toISOString(),
-                },
-              }
-            : prev.accounts,
-        };
-      });
-
-      if (auth.currentUser && auth.currentUser.emailVerified && auth.currentUser.email === 'a24976150@gmail.com') {
-        try {
-          const ref = doc(db, 'publicProfiles', hostUid);
-          const snap = await getDoc(ref);
-          if (snap.exists()) {
-            await updateDoc(ref, {
-              ...updates,
-              updatedAt: serverTimestamp(),
-            });
-          }
-        } catch (error) {
-          handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${hostUid}`);
+      if (!isSuperAdminAccount(currentUser) || !requireVerifiedAdmin()) return;
+      try {
+        const userRef = doc(db, 'users', hostUid);
+        const userSnap = await getDoc(userRef);
+        if (userSnap.exists()) {
+          await updateDoc(userRef, {
+            ...updates,
+            updatedAt: serverTimestamp(),
+          });
         }
+        const pubRef = doc(db, 'publicProfiles', hostUid);
+        const pubSnap = await getDoc(pubRef);
+        if (pubSnap.exists()) {
+          await updateDoc(pubRef, {
+            ...updates,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        showToast('Host status updated in Cloud Firestore.');
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `users/${hostUid}`);
       }
-
-      showToast('Host status updated.');
     },
-    [currentUser, showToast]
+    [currentUser, requireVerifiedAdmin, showToast]
   );
 
   const adminResolvePayout = useCallback(
     async (payoutId: string, decision: 'paid' | 'approved' | 'rejected') => {
-      if (!isSuperAdminAccount(currentUser)) return;
-      const now = new Date().toISOString();
-      const target = state.payouts.find((p) => p.id === payoutId);
+      if (!isSuperAdminAccount(currentUser) || !requireVerifiedAdmin()) return;
+      const target = payouts.find((p) => p.id === payoutId);
       if (!target || target.status !== 'pending') return;
 
       const isPaid = decision === 'paid' || decision === 'approved';
       const nextStatus: PayoutRecord['status'] = isPaid ? 'paid' : 'rejected';
       const txId = `tx_pay_${Date.now().toString(36)}`;
 
-      setState((prev) => {
-        const nextPayouts = prev.payouts.map((p) =>
-          p.id === payoutId
-            ? {
-                ...p,
-                status: nextStatus,
-                paidAt: isPaid ? now : p.paidAt,
-                updatedAt: now,
-              }
-            : p
-        );
-        const nextLedger = isPaid
-          ? [
-              {
-                id: txId,
-                userUid: target.hostUid,
-                userName: `${target.hostName} (${target.hostSpecialId})`,
-                type: 'payout' as const,
-                countryCode: 'IN' as const,
-                currency: 'INR' as const,
-                amountLocal: target.amountInr,
-                amountInr: target.amountInr,
-                diamonds: 0,
-                hostEarnedInr: target.amountInr,
-                adminProfitInr: 0,
-                note: `Host Payout Marked Paid -> ${target.upiId}`,
-                createdAt: now,
-              },
-              ...prev.ledger,
-            ]
-          : prev.ledger;
-
-        const hostAcc = prev.accounts[target.hostUid];
-        const prevHostOv = prev.hostOverrides[target.hostUid] ?? {};
-        const prevHostEntry = prev.registeredHosts.find((h) => h.uid === target.hostUid);
-        const prevEarnings =
-          hostAcc?.earningsInr ?? prevHostOv.earningsInr ?? prevHostEntry?.earningsInr ?? 0;
-        const deductedEarnings = isPaid
-          ? Number(Math.max(0, prevEarnings - target.amountInr).toFixed(2))
-          : prevEarnings;
-
-        const nextAccounts =
-          isPaid && hostAcc
-            ? {
-                ...prev.accounts,
-                [target.hostUid]: {
-                  ...hostAcc,
-                  earningsInr: deductedEarnings,
-                  updatedAt: now,
-                },
-              }
-            : prev.accounts;
-
-        return {
-          ...prev,
-          accounts: nextAccounts,
-          hostOverrides: isPaid
-            ? {
-                ...prev.hostOverrides,
-                [target.hostUid]: {
-                  ...prevHostOv,
-                  earningsInr: deductedEarnings,
-                },
-              }
-            : prev.hostOverrides,
-          payouts: nextPayouts,
-          ledger: nextLedger,
-        };
-      });
-
-      if (auth.currentUser && auth.currentUser.emailVerified && auth.currentUser.email === 'a24976150@gmail.com') {
-        try {
-          const hpRef = doc(db, 'host_payouts', payoutId);
-          const hpSnap = await getDoc(hpRef);
-          if (hpSnap.exists()) {
-            await updateDoc(hpRef, {
-              status: nextStatus,
-              ...(isPaid ? { paidAt: serverTimestamp() } : {}),
-              updatedAt: serverTimestamp(),
-            });
-          } else {
-            await updateDoc(doc(db, 'payoutRequests', payoutId), {
-              status: isPaid ? 'approved' : 'rejected',
-              updatedAt: serverTimestamp(),
-            });
-          }
-
-          if (isPaid) {
-            const hostPrivRef = doc(db, 'userPrivate', target.hostUid);
-            const hostPrivSnap = await getDoc(hostPrivRef);
-            if (hostPrivSnap.exists()) {
-              const currBal = Number(hostPrivSnap.data().earningsInr ?? 0);
-              const nextBal = Number(Math.max(0, currBal - target.amountInr).toFixed(2));
-              await updateDoc(hostPrivRef, {
-                earningsInr: nextBal,
-                updatedAt: serverTimestamp(),
-              });
-            }
-            await setDoc(doc(db, 'ledgerTransactions', txId), {
-              userUid: target.hostUid,
-              userName: `${target.hostName} (${target.hostSpecialId})`.slice(0, 60),
-              type: 'payout',
-              countryCode: 'IN',
-              currency: 'INR',
-              amountLocal: target.amountInr,
-              amountInr: target.amountInr,
-              diamonds: 0,
-              hostEarnedInr: target.amountInr,
-              adminProfitInr: 0,
-              createdAt: serverTimestamp(),
-            });
-          }
-        } catch (error) {
-          handleFirestoreError(error, OperationType.UPDATE, `host_payouts/${payoutId}`);
+      try {
+        const hpRef = doc(db, 'host_payouts', payoutId);
+        const hpSnap = await getDoc(hpRef);
+        if (hpSnap.exists()) {
+          await updateDoc(hpRef, {
+            status: nextStatus,
+            ...(isPaid ? { paidAt: serverTimestamp() } : {}),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await updateDoc(doc(db, 'payoutRequests', payoutId), {
+            status: isPaid ? 'approved' : 'rejected',
+            updatedAt: serverTimestamp(),
+          });
         }
-      }
 
-      showToast(
-        isPaid
-          ? `Marked Paid! ₹${target.amountInr} deducted from ${target.hostName}'s pending earnings.`
-          : `Payout request rejected.`
-      );
+        if (isPaid) {
+          const userRef = doc(db, 'users', target.hostUid);
+          const userSnap = await getDoc(userRef);
+          if (userSnap.exists()) {
+            const currBal = Number(userSnap.data().earningsInr ?? 0);
+            await updateDoc(userRef, {
+              earningsInr: Number(Math.max(0, currBal - target.amountInr).toFixed(2)),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          const hostPrivRef = doc(db, 'userPrivate', target.hostUid);
+          const hostPrivSnap = await getDoc(hostPrivRef);
+          if (hostPrivSnap.exists()) {
+            const currBal = Number(hostPrivSnap.data().earningsInr ?? 0);
+            await updateDoc(hostPrivRef, {
+              earningsInr: Number(Math.max(0, currBal - target.amountInr).toFixed(2)),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          await setDoc(doc(db, 'ledgerTransactions', txId), {
+            userUid: target.hostUid,
+            userName: `${target.hostName} (${target.hostSpecialId})`.slice(0, 60),
+            type: 'payout',
+            countryCode: 'IN',
+            currency: 'INR',
+            amountLocal: target.amountInr,
+            amountInr: target.amountInr,
+            diamonds: 0,
+            hostEarnedInr: target.amountInr,
+            adminProfitInr: 0,
+            createdAt: serverTimestamp(),
+          });
+        }
+
+        showToast(
+          isPaid
+            ? `Marked Paid! ₹${target.amountInr} deducted from ${target.hostName}'s earnings.`
+            : 'Payout request rejected.'
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `host_payouts/${payoutId}`);
+      }
     },
-    [currentUser, state.payouts, showToast]
+    [currentUser, requireVerifiedAdmin, payouts, showToast]
   );
 
   const adminResolvePaymentRequest = useCallback(
     async (utrId: string, decision: 'verified' | 'rejected') => {
-      if (!isSuperAdminAccount(currentUser)) return;
-      const target = state.paymentRequests.find((r) => r.id === utrId);
+      if (!isSuperAdminAccount(currentUser) || !requireVerifiedAdmin()) return;
+      const target = paymentRequests.find((r) => r.id === utrId);
       if (!target || target.status !== 'pending') return;
 
-      const now = new Date().toISOString();
       const txId = `tx_utr_${target.utr}`;
       const estimatedAdminShare = Number(
-        Math.max(0, target.amountInr - target.diamonds * state.pricing.hostRateInrPerMin).toFixed(2)
+        Math.max(0, target.amountInr - target.diamonds * pricing.hostRateInrPerMin).toFixed(2)
       );
 
-      setState((prev) => {
-        const nextPayments = prev.paymentRequests.map((r) =>
-          r.id === utrId ? { ...r, status: decision, updatedAt: now } : r
-        );
+      try {
+        await updateDoc(doc(db, 'payment_requests', utrId), {
+          status: decision,
+          updatedAt: serverTimestamp(),
+        });
 
-        const targetAcc = prev.accounts[target.userUid];
-        const nextAccounts =
-          decision === 'verified' && targetAcc
-            ? {
-                ...prev.accounts,
-                [target.userUid]: {
-                  ...targetAcc,
-                  diamondBalance: targetAcc.diamondBalance + target.diamonds,
-                  updatedAt: now,
-                },
-              }
-            : prev.accounts;
-
-        const nextLedger =
-          decision === 'verified'
-            ? [
-                {
-                  id: txId,
-                  userUid: target.userUid,
-                  userName: target.userName,
-                  type: 'recharge' as const,
-                  countryCode: target.countryCode,
-                  currency: target.currency,
-                  amountLocal: target.amountLocal,
-                  amountInr: target.amountInr,
-                  diamonds: target.diamonds,
-                  hostEarnedInr: 0,
-                  adminProfitInr: estimatedAdminShare,
-                  note: `UPI Verified · UTR ${target.utr} · ${target.diamonds} Diamonds`,
-                  createdAt: now,
-                },
-                ...prev.ledger.filter((l) => l.id !== txId),
-              ]
-            : prev.ledger;
-
-        return {
-          ...prev,
-          accounts: nextAccounts,
-          paymentRequests: nextPayments,
-          ledger: nextLedger,
-        };
-      });
-
-      if (auth.currentUser && auth.currentUser.emailVerified && auth.currentUser.email === 'a24976150@gmail.com') {
-        try {
-          await updateDoc(doc(db, 'payment_requests', utrId), {
-            status: decision,
-            updatedAt: serverTimestamp(),
-          });
-
-          if (decision === 'verified') {
-            const userPrivRef = doc(db, 'userPrivate', target.userUid);
-            const userPrivSnap = await getDoc(userPrivRef);
-            if (userPrivSnap.exists()) {
-              await updateDoc(userPrivRef, {
-                diamondBalance: increment(target.diamonds),
-                updatedAt: serverTimestamp(),
-              });
-            }
-            await setDoc(doc(db, 'ledgerTransactions', txId), {
-              userUid: target.userUid,
-              userName: target.userName.slice(0, 60),
-              type: 'recharge',
-              countryCode: target.countryCode,
-              currency: target.currency,
-              amountLocal: target.amountLocal,
-              amountInr: target.amountInr,
-              diamonds: target.diamonds,
-              hostEarnedInr: 0,
-              adminProfitInr: estimatedAdminShare,
-              createdAt: serverTimestamp(),
+        if (decision === 'verified') {
+          const userRef = doc(db, 'users', target.userUid);
+          const userSnap = await getDoc(userRef);
+          if (userSnap.exists()) {
+            await updateDoc(userRef, {
+              diamondBalance: increment(target.diamonds),
+              updatedAt: serverTimestamp(),
             });
           }
-        } catch (error) {
-          handleFirestoreError(error, OperationType.UPDATE, `payment_requests/${utrId}`);
+          const userPrivRef = doc(db, 'userPrivate', target.userUid);
+          const userPrivSnap = await getDoc(userPrivRef);
+          if (userPrivSnap.exists()) {
+            await updateDoc(userPrivRef, {
+              diamondBalance: increment(target.diamonds),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          await setDoc(doc(db, 'ledgerTransactions', txId), {
+            userUid: target.userUid,
+            userName: target.userName.slice(0, 60),
+            type: 'recharge',
+            countryCode: target.countryCode,
+            currency: target.currency,
+            amountLocal: target.amountLocal,
+            amountInr: target.amountInr,
+            diamonds: target.diamonds,
+            hostEarnedInr: 0,
+            adminProfitInr: estimatedAdminShare,
+            createdAt: serverTimestamp(),
+          });
         }
-      }
 
-      showToast(
-        decision === 'verified'
-          ? `Verified UTR ${target.utr} & credited ${target.diamonds} Diamonds to ${target.userName}.`
-          : `Rejected payment UTR ${target.utr}.`
-      );
+        showToast(
+          decision === 'verified'
+            ? `Verified UTR ${target.utr} & credited ${target.diamonds} Diamonds to ${target.userName}.`
+            : `Rejected payment UTR ${target.utr}.`
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `payment_requests/${utrId}`);
+      }
     },
-    [currentUser, state.paymentRequests, state.pricing.hostRateInrPerMin, showToast]
+    [currentUser, requireVerifiedAdmin, paymentRequests, pricing.hostRateInrPerMin, showToast]
   );
 
   const value: TopGContextValue = {
     authReady,
+    loadingSession,
     firebaseUser,
     cloudSynced,
+    cloudError,
     currentUser,
+    allUsers: cloudUsers,
     hosts,
     friendRequests: resolvedFriendRequests,
     incomingPendingRequests,
     acceptedFriends,
-    callHistory: state.callHistory,
-    payouts: state.payouts,
-    paymentRequests: state.paymentRequests,
-    ledger: state.ledger,
-    pricing: state.pricing,
+    callHistory,
+    payouts,
+    paymentRequests,
+    ledger,
+    pricing,
     activeCall,
     callAlerts,
     incomingCallAlert,

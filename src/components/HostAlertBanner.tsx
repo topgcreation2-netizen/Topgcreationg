@@ -1,6 +1,8 @@
-import React from 'react';
-import { Bell, BellRing, Check, PhoneCall, Users } from 'lucide-react';
+import React, { useEffect } from 'react';
+import { Bell, BellRing, Check, Phone, PhoneOff, Users, Video } from 'lucide-react';
 import { useTopG } from '../store/topgStore';
+import { startIncomingCallRingtone } from '../utils/notifications';
+import { COUNTRIES } from '../utils/pricing';
 import { formatPaymentTimestamp } from '../utils/time';
 
 interface HostAlertBannerProps {
@@ -8,9 +10,9 @@ interface HostAlertBannerProps {
 }
 
 /**
- * Clean white/blue live alert banner shown to logged-in Female Hosts when a
- * notification or Call Alert arrives via Firestore, plus a compact permission prompt
- * if browser notifications have not yet been granted.
+ * Clean white/blue live alert system shown to logged-in Female Hosts:
+ * - Full-screen Incoming Call / Ring Popup with sound and vibration for live Voice/Video calls
+ * - Compact white/blue top banner for general notifications and notification permission prompt
  */
 export const HostAlertBanner: React.FC<HostAlertBannerProps> = ({ onOpenFriends }) => {
   const {
@@ -21,7 +23,24 @@ export const HostAlertBanner: React.FC<HostAlertBannerProps> = ({ onOpenFriends 
     dismissIncomingAlert,
   } = useTopG();
 
+  const isCallRinging =
+    Boolean(currentUser && currentUser.gender === 'Female') &&
+    incomingCallAlert?.alertType === 'call';
+
+  useEffect(() => {
+    if (!isCallRinging) return;
+    const stopRinging = startIncomingCallRingtone();
+    return () => {
+      stopRinging();
+    };
+  }, [isCallRinging, incomingCallAlert?.id]);
+
   if (!currentUser || currentUser.gender !== 'Female') return null;
+
+  const callerCountry = incomingCallAlert?.callerCountryCode
+    ? COUNTRIES[incomingCallAlert.callerCountryCode]
+    : null;
+  const isVideoCall = incomingCallAlert?.callType === 'video';
 
   return (
     <div className="space-y-2.5">
@@ -30,7 +49,7 @@ export const HostAlertBanner: React.FC<HostAlertBannerProps> = ({ onOpenFriends 
           <div className="flex items-center gap-2.5 min-w-0">
             <Bell className="w-4 h-4 text-[#1A73E8] shrink-0" />
             <p className="text-xs text-[#374151]">
-              Enable live browser alerts with sound and vibration to catch incoming call requests right away.
+              Enable mobile push alerts with sound and vibration so you never miss incoming calls even when away.
             </p>
           </div>
           <button
@@ -43,30 +62,96 @@ export const HostAlertBanner: React.FC<HostAlertBannerProps> = ({ onOpenFriends 
         </div>
       )}
 
-      {incomingCallAlert && (
+      {incomingCallAlert && incomingCallAlert.alertType === 'call' && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Incoming call"
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-sm bg-white border border-[#E5E7EB] rounded-3xl p-6 text-center shadow-xl">
+            <div className="relative mx-auto w-24 h-24 flex items-center justify-center">
+              <span
+                aria-hidden="true"
+                className="absolute inset-0 rounded-full bg-[#25D366]/20 animate-ping"
+              />
+              <span
+                aria-hidden="true"
+                className="relative w-20 h-20 rounded-full bg-[#F0F9FF] border-2 border-[#1A73E8] flex items-center justify-center text-[#1A73E8]"
+              >
+                {isVideoCall ? <Video className="w-9 h-9" /> : <Phone className="w-9 h-9" />}
+              </span>
+            </div>
+
+            <p className="mt-5 text-xs font-bold uppercase tracking-wider text-[#1A73E8]">
+              {isVideoCall ? 'Incoming Video Call' : 'Incoming Voice Call'}
+            </p>
+
+            <h2 className="mt-1.5 text-xl font-bold text-[#111827] truncate">
+              {incomingCallAlert.callerName}
+            </h2>
+
+            {callerCountry && (
+              <p className="mt-1 text-xs font-semibold text-[#4B5563]">
+                {callerCountry.flag} {callerCountry.name}
+              </p>
+            )}
+
+            <p className="mt-2 text-xs text-[#6B7280]">{incomingCallAlert.message}</p>
+
+            <p className="mt-1 text-[11px] font-mono-tabular text-[#9CA3AF]">
+              {formatPaymentTimestamp(incomingCallAlert.createdAt)}
+            </p>
+
+            <div className="mt-6 grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => void dismissIncomingAlert(incomingCallAlert.id)}
+                className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                <PhoneOff className="w-4 h-4 shrink-0" />
+                <span>Decline</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  void dismissIncomingAlert(incomingCallAlert.id);
+                  onOpenFriends();
+                }}
+                className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-[#25D366] hover:bg-[#1EBE5D] text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                {isVideoCall ? (
+                  <Video className="w-4 h-4 shrink-0" />
+                ) : (
+                  <Phone className="w-4 h-4 shrink-0" />
+                )}
+                <span>Answer</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {incomingCallAlert && incomingCallAlert.alertType !== 'call' && (
         <div
           role="alert"
           className="bg-white border-2 border-[#1A73E8] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
         >
           <div className="flex items-start gap-3 min-w-0">
-            <div
-              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                incomingCallAlert.alertType === 'call'
-                  ? 'bg-[#F0FDF4] border border-[#BBF7D0] text-[#15803D]'
-                  : 'bg-[#F0F9FF] border border-[#BAE6FD] text-[#1A73E8]'
-              }`}
-            >
-              {incomingCallAlert.alertType === 'call' ? (
-                <PhoneCall className="w-5 h-5" />
-              ) : (
-                <BellRing className="w-5 h-5" />
-              )}
+            <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-[#F0F9FF] border border-[#BAE6FD] text-[#1A73E8]">
+              <BellRing className="w-5 h-5" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center flex-wrap gap-2">
                 <span className="text-sm font-bold text-[#111827] truncate">
-                  {incomingCallAlert.alertType === 'call' ? 'Incoming Call Alert' : 'New Notification'}
+                  New Notification
                 </span>
+                {callerCountry && (
+                  <span className="text-[11px] font-medium text-[#4B5563]">
+                    {callerCountry.flag} {callerCountry.name}
+                  </span>
+                )}
                 <span className="text-[11px] font-mono-tabular text-[#6B7280]">
                   {formatPaymentTimestamp(incomingCallAlert.createdAt)}
                 </span>

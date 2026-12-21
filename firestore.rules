@@ -49,6 +49,14 @@ service cloud.firestore {
       return code is string && code in ['IN', 'SA', 'AE', 'QA', 'CA', 'PH', 'US', 'EG', 'DE', 'GB', 'FR', 'BR', 'NG', 'TZ'];
     }
 
+    function isValidCurrency(code) {
+      return code is string && code in ['INR', 'SAR', 'AED', 'QAR', 'CAD', 'PHP', 'USD', 'EGP', 'EUR', 'GBP', 'BRL', 'NGN', 'TZS'];
+    }
+
+    function isValidMobileKey(key) {
+      return key is string && key.size() >= 11 && key.size() <= 24 && key.matches('^[A-Z]{2}_[0-9]{8,12}$');
+    }
+
     // =========================================================
     // Validation Blueprints (Anti-Update-Gap Helpers)
     // =========================================================
@@ -338,6 +346,98 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
+    function isValidUser(data, docId) {
+      return data.keys().hasAll([
+        'uid', 'name', 'age', 'gender', 'role', 'specialId',
+        'countryCode', 'country', 'dialCode', 'currency',
+        'isGuest', 'isOnline', 'kycStatus', 'isBanned',
+        'diamondBalance', 'freeMinutesUsed', 'earningsInr',
+        'totalCalls', 'profileCompleted', 'authProvider',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'name', 'age', 'gender', 'role', 'specialId',
+        'photoUrl', 'city', 'languages',
+        'countryCode', 'country', 'dialCode', 'currency',
+        'isGuest', 'guestId', 'isOnline', 'kycStatus', 'isBanned',
+        'diamondBalance', 'freeMinutesUsed', 'earningsInr',
+        'totalCalls', 'profileCompleted', 'authProvider', 'fcmToken',
+        'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.uid == docId &&
+      data.name is string && data.name.size() <= 60 &&
+      data.age is number && data.age >= 18 && data.age <= 99 &&
+      data.gender is string && data.gender in ['Male', 'Female'] &&
+      data.role is string && data.role in ['user', 'host'] &&
+      data.specialId is string && data.specialId.size() <= 24 && data.specialId.matches('^(TG-[0-9]{4,8}|)$') &&
+      (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 300)) &&
+      (!('city' in data) || (data.city is string && data.city.size() <= 60)) &&
+      (!('languages' in data) || (data.languages is string && data.languages.size() <= 80)) &&
+      isValidCountry(data.countryCode) &&
+      isValidCountry(data.country) &&
+      data.country == data.countryCode &&
+      data.dialCode is string && data.dialCode.size() >= 1 && data.dialCode.size() <= 8 &&
+      isValidCurrency(data.currency) &&
+      data.isGuest is bool &&
+      (!('guestId' in data) || (data.guestId is string && data.guestId.size() <= 32)) &&
+      data.isOnline is bool &&
+      data.kycStatus is string && data.kycStatus in ['pending', 'verified', 'rejected'] &&
+      data.isBanned is bool &&
+      data.diamondBalance is number && data.diamondBalance >= 0 && data.diamondBalance <= 10000000 &&
+      data.freeMinutesUsed is bool &&
+      data.earningsInr is number && data.earningsInr >= 0 && data.earningsInr <= 100000000 &&
+      data.totalCalls is number && data.totalCalls >= 0 && data.totalCalls <= 1000000 &&
+      data.profileCompleted is bool &&
+      data.authProvider is string && data.authProvider in ['mobile', 'guest', 'google'] &&
+      (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUserAuth(data, docId) {
+      return data.keys().hasAll([
+        'mobileKey', 'uid', 'countryCode', 'passwordHash', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'mobileKey', 'uid', 'countryCode', 'passwordHash', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidMobileKey(data.mobileKey) &&
+      data.mobileKey == docId &&
+      isValidId(data.uid) &&
+      isValidCountry(data.countryCode) &&
+      data.passwordHash is string && data.passwordHash.size() >= 8 && data.passwordHash.size() <= 128 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidLiveCallAlert(data) {
+      return data.keys().hasAll([
+        'callerUid', 'callerName', 'callerGender', 'hostUid', 'hostName',
+        'hostSpecialId', 'alertType', 'message', 'seen', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'callerUid', 'callerName', 'callerGender', 'callerCountryCode',
+        'hostUid', 'hostName', 'hostSpecialId', 'alertType', 'callType',
+        'roomId', 'message', 'seen', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.callerUid) &&
+      isValidId(data.hostUid) &&
+      data.callerUid != data.hostUid &&
+      data.callerName is string && data.callerName.size() >= 1 && data.callerName.size() <= 60 &&
+      data.callerGender is string && data.callerGender in ['Male', 'Female'] &&
+      (!('callerCountryCode' in data) || isValidCountry(data.callerCountryCode)) &&
+      data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 60 &&
+      data.hostSpecialId is string && data.hostSpecialId.size() <= 24 &&
+      data.alertType is string && data.alertType in ['notification', 'call'] &&
+      (!('callType' in data) || (data.callType is string && data.callType in ['voice', 'video', 'notification'])) &&
+      (!('roomId' in data) || (data.roomId is string && data.roomId.size() <= 80)) &&
+      data.message is string && data.message.size() >= 1 && data.message.size() <= 180 &&
+      data.seen is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
     // =========================================================
     // 1. /publicProfiles/{userId} (Zero-PII Discovery Directory)
     // =========================================================
@@ -622,7 +722,7 @@ service cloud.firestore {
     // 8. /appConfig/{configId} (Dynamic Multi-Country Pricing)
     // =========================================================
     match /appConfig/{configId} {
-      allow get: if isVerifiedUser() && configId == 'pricing';
+      allow get: if configId == 'pricing';
       allow list: if isAdmin();
 
       allow create, update: if isAdmin() &&
@@ -637,8 +737,8 @@ service cloud.firestore {
     // 8b. /country_pricing/{countryCode} (Per-Country Pricing Settings)
     // =========================================================
     match /country_pricing/{countryCode} {
-      allow get: if isVerifiedUser() && isValidCountry(countryCode);
-      allow list: if isVerifiedUser();
+      allow get: if isValidCountry(countryCode);
+      allow list: if true;
 
       allow create, update: if isAdmin() &&
         isValidCountry(countryCode) &&
@@ -713,6 +813,100 @@ service cloud.firestore {
       allow delete: if isVerifiedUser() && isValidId(alertId) && (
         isAdmin() || existing().hostUid == request.auth.uid
       );
+    }
+
+    // =========================================================
+    // 12. /users/{userId} (Live Cross-Device User Directory)
+    // =========================================================
+    match /users/{userId} {
+      allow get: if isValidId(userId);
+
+      // Clients query Female non-banned hosts; verified Admin queries all users.
+      allow list: if isAdmin() || (
+        existing().gender == 'Female' && existing().isBanned == false
+      );
+
+      allow create: if isValidId(userId) &&
+        isValidUser(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            (incoming().authProvider != 'google' || isOwner(userId)) &&
+            incoming().kycStatus == 'pending' &&
+            incoming().isBanned == false &&
+            incoming().earningsInr == 0 &&
+            incoming().totalCalls == 0 &&
+            incoming().diamondBalance <= 5
+          )
+        );
+
+      allow update: if isValidId(userId) &&
+        isValidUser(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().countryCode == existing().countryCode &&
+        incoming().country == existing().country &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            (existing().authProvider != 'google' || isOwner(userId)) &&
+            incoming().authProvider == existing().authProvider &&
+            incoming().isGuest == existing().isGuest &&
+            incoming().kycStatus == existing().kycStatus &&
+            incoming().isBanned == existing().isBanned &&
+            incoming().earningsInr == existing().earningsInr &&
+            incoming().diamondBalance <= existing().diamondBalance &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'age', 'gender', 'role', 'specialId', 'photoUrl',
+              'city', 'languages', 'isOnline', 'profileCompleted', 'fcmToken',
+              'diamondBalance', 'freeMinutesUsed', 'totalCalls', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // =========================================================
+    // 13. /userAuth/{mobileKey} (Get-Only Hashed Mobile Lookup)
+    // =========================================================
+    match /userAuth/{mobileKey} {
+      allow get: if isValidMobileKey(mobileKey);
+      allow list: if false;
+
+      allow create: if isValidMobileKey(mobileKey) &&
+        isValidUserAuth(incoming(), mobileKey) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/users/$(incoming().uid));
+
+      allow update, delete: if isAdmin() && isValidMobileKey(mobileKey);
+    }
+
+    // =========================================================
+    // 14. /call_alerts/{alertId} (Global Real-Time Call Ring Alerts)
+    // =========================================================
+    match /call_alerts/{alertId} {
+      allow get: if isValidId(alertId);
+
+      // Scoped query for incoming alerts on hostUid (works for Mobile, Guest, and Google Female Hosts)
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 50);
+
+      allow create: if isValidId(alertId) &&
+        isValidLiveCallAlert(incoming()) &&
+        incoming().seen == false &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(incoming().callerUid));
+
+      allow update: if isValidId(alertId) &&
+        isValidLiveCallAlert(incoming()) &&
+        incoming().callerUid == existing().callerUid &&
+        incoming().hostUid == existing().hostUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['seen', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(alertId);
     }
   }
 }

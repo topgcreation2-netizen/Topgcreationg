@@ -27,12 +27,15 @@ import { DiamondIcon } from './TopGLogo';
 export const SuperAdminPanel: React.FC = () => {
   const {
     currentUser,
+    allUsers,
+    cloudSynced,
     hosts,
     pricing,
     payouts,
     paymentRequests,
     callHistory,
     ledger,
+    loginWithGoogle,
     adminUpdatePricing,
     adminSetVideoCalling,
     adminSaveCountryPricing,
@@ -40,6 +43,7 @@ export const SuperAdminPanel: React.FC = () => {
     adminResolvePayout,
     adminResolvePaymentRequest,
   } = useTopG();
+  const [verifyingAdmin, setVerifyingAdmin] = useState(false);
 
   // Payment Verification queue state
   const [paymentFilter, setPaymentFilter] = useState<'pending' | 'all'>('pending');
@@ -482,7 +486,12 @@ export const SuperAdminPanel: React.FC = () => {
           </p>
         </div>
         <div className="text-xs font-medium text-[#4B5563] tabular-nums">
-          Registered Hosts:{' '}
+          Total Users:{' '}
+          <strong className="text-[#111827] font-mono-tabular">
+            {allUsers.length.toLocaleString('en-IN')}
+          </strong>
+          {' · '}
+          Girls/Hosts:{' '}
           <strong className="text-[#111827] font-mono-tabular">
             {hosts.length.toLocaleString('en-IN')}
           </strong>
@@ -492,6 +501,118 @@ export const SuperAdminPanel: React.FC = () => {
             {onlineHostsCount.toLocaleString('en-IN')}
           </strong>
         </div>
+      </section>
+
+      {!cloudSynced && (
+        <section className="rounded-2xl bg-[#FEF7E0] border border-[#FDE68A] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="text-xs text-[#92400E]">
+            <p className="font-bold text-[#78350F]">Verify Cloud Admin Session</p>
+            <p className="mt-0.5">
+              Sign in with your verified Admin Google account to unlock all registered users across every country, payment verification, and live pricing controls.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={verifyingAdmin}
+            onClick={() => {
+              setVerifyingAdmin(true);
+              void loginWithGoogle('IN').finally(() => setVerifyingAdmin(false));
+            }}
+            className="min-h-[40px] px-4 py-2 rounded-xl bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-60"
+          >
+            {verifyingAdmin ? 'Verifying...' : 'Verify Admin with Google'}
+          </button>
+        </section>
+      )}
+
+      {/* Live Cloud Firestore Users Directory (All Countries) */}
+      <section className="bg-white border border-[#E5E7EB] rounded-2xl p-4 sm:p-5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#E5E7EB]">
+          <div>
+            <h3 className="text-base font-bold text-[#111827]">
+              All Registered Users (Cloud Firestore)
+            </h3>
+            <p className="text-xs text-[#4B5563]">
+              Real-time directory of Mobile, Guest, and Google accounts from every country.
+            </p>
+          </div>
+          <span className="text-xs font-semibold text-[#1A73E8] font-mono-tabular whitespace-nowrap">
+            {allUsers.length} synced
+          </span>
+        </div>
+
+        {allUsers.length === 0 ? (
+          <div className="py-6 text-center border border-dashed border-[#E5E7EB] rounded-xl bg-[#F9FAFB] text-xs text-[#6B7280]">
+            {cloudSynced
+              ? 'No users registered in Cloud Firestore yet.'
+              : 'Verify Admin with Google above to load Male and Guest accounts across all countries.'}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-[#E5E7EB] text-[#6B7280]">
+                  <th className="py-2 pr-3 font-semibold">User</th>
+                  <th className="py-2 px-3 font-semibold">Country</th>
+                  <th className="py-2 px-3 font-semibold">Gender / ID</th>
+                  <th className="py-2 px-3 font-semibold">Auth</th>
+                  <th className="py-2 pl-3 font-semibold text-right">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#F3F4F6]">
+                {allUsers.slice(0, 50).map((u) => {
+                  const meta = COUNTRIES[u.countryCode] ?? COUNTRIES.IN;
+                  const authLabel =
+                    u.authProvider === 'google'
+                      ? 'Google'
+                      : u.authProvider === 'guest' || u.isGuest
+                        ? 'Guest'
+                        : 'Mobile';
+                  return (
+                    <tr key={u.uid}>
+                      <td className="py-2.5 pr-3">
+                        <p className="font-semibold text-[#111827] truncate max-w-[160px]">
+                          {u.name || u.guestId || 'New User'}
+                        </p>
+                        <p className="text-[10px] font-mono-tabular text-[#6B7280] truncate max-w-[160px]">
+                          {u.city || meta.name}
+                        </p>
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap font-medium text-[#111827]">
+                        <span aria-hidden="true">{meta.flag}</span> {meta.name}{' '}
+                        <span className="font-mono-tabular text-[#6B7280]">({meta.dialCode})</span>
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <span className="font-semibold text-[#374151]">{u.gender}</span>
+                        {u.specialId && (
+                          <span className="ml-1.5 font-mono-tabular text-[#1A73E8] font-semibold">
+                            {u.specialId}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap text-[#4B5563] font-medium">
+                        {authLabel}
+                      </td>
+                      <td className="py-2.5 pl-3 text-right whitespace-nowrap">
+                        <span
+                          className={
+                            u.isBanned
+                              ? 'text-[#DC2626] font-semibold'
+                              : u.isOnline
+                                ? 'text-[#15803D] font-semibold'
+                                : 'text-[#6B7280]'
+                          }
+                        >
+                          {u.isBanned ? 'Banned' : u.isOnline ? 'Online' : 'Offline'}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       {/* Financial Ledger KPI Summary */}
@@ -865,7 +986,7 @@ export const SuperAdminPanel: React.FC = () => {
                         Mobile Number
                       </span>
                       <span className="font-mono-tabular font-semibold text-[#111827] truncate block">
-                        {host.mobile ? `+91 ${host.mobile}` : 'Not linked'}
+                        {host.mobile ? `${host.dialCode || (host.countryCode ? COUNTRIES[host.countryCode]?.dialCode : '+91')} ${host.mobile}` : `${host.countryCode ? `${COUNTRIES[host.countryCode]?.flag ?? ''} ${COUNTRIES[host.countryCode]?.name ?? ''}` : 'Cloud User'}`}
                       </span>
                     </div>
                     <div className="min-w-0 text-right">
@@ -995,7 +1116,7 @@ export const SuperAdminPanel: React.FC = () => {
                         </div>
                       </td>
                       <td className="py-3 px-3 font-mono-tabular font-semibold text-[#111827]">
-                        {host.mobile ? `+91 ${host.mobile}` : 'Not linked'}
+                        {host.mobile ? `${host.dialCode || (host.countryCode ? COUNTRIES[host.countryCode]?.dialCode : '+91')} ${host.mobile}` : `${host.countryCode ? `${COUNTRIES[host.countryCode]?.flag ?? ''} ${COUNTRIES[host.countryCode]?.name ?? ''}` : 'Cloud User'}`}
                         <div className="text-[11px] font-normal text-[#6B7280] capitalize">
                           <span className={host.isOnline ? 'text-[#15803D] font-medium' : ''}>
                             {host.isOnline ? 'Online' : 'Offline'}

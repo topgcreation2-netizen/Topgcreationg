@@ -1,8 +1,12 @@
 import { initializeApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
+import { getMessaging, isSupported, type Messaging } from 'firebase/messaging';
 import firebaseConfig from '../firebase-applet-config.json';
 import { OperationType, type FirestoreErrorInfo } from './types';
+
+export const FCM_VAPID_KEY =
+  'BJgqhMl70ipFZy0XU0hcyQRA9bR3V7QaAIFGvX0ZQrSD6NRY9fmoPXyLLrixw18sgSe9PF0i41H3wsbAzaHEa-k';
 
 let app: FirebaseApp;
 let db: Firestore;
@@ -53,6 +57,20 @@ export async function testConnection(): Promise<boolean> {
     // Permission denied on test/connection still confirms live server reachability
     return true;
   }
+}
+
+let messagingPromise: Promise<Messaging | null> | null = null;
+
+export function getFirebaseMessaging(): Promise<Messaging | null> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
+    return Promise.resolve(null);
+  }
+  if (!messagingPromise) {
+    messagingPromise = isSupported()
+      .then((supported) => (supported ? getMessaging(app) : null))
+      .catch(() => null);
+  }
+  return messagingPromise;
 }
 
 // Run startup connectivity check

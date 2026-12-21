@@ -13,6 +13,7 @@ import { useTopG } from '../store/topgStore';
 import type { CallType, HostDirectoryItem } from '../types';
 import { HostAvatar } from './HostAvatar';
 import { DiamondIcon } from './TopGLogo';
+import { COUNTRIES } from '../utils/pricing';
 
 interface VirtualizedHostListProps {
   onCallHost: (host: HostDirectoryItem, type: CallType) => void;
@@ -42,11 +43,13 @@ export const VirtualizedHostList: React.FC<VirtualizedHostListProps> = ({ onCall
       if (currentUser && h.uid === currentUser.uid) return false;
       if (onlineOnly && !h.isOnline) return false;
       if (!q) return true;
+      const countryMeta = h.countryCode ? COUNTRIES[h.countryCode] : undefined;
       return (
         h.name.toLowerCase().includes(q) ||
         h.specialId.toLowerCase().includes(q) ||
         h.city.toLowerCase().includes(q) ||
-        h.languages.toLowerCase().includes(q)
+        h.languages.toLowerCase().includes(q) ||
+        Boolean(countryMeta && countryMeta.name.toLowerCase().includes(q))
       );
     });
   }, [hosts, currentUser, onlineOnly, searchQuery]);
@@ -100,8 +103,20 @@ export const VirtualizedHostList: React.FC<VirtualizedHostListProps> = ({ onCall
                 <span className="font-mono-tabular font-semibold text-[#1A73E8]">
                   {host.specialId}
                 </span>
-                <span aria-hidden="true">·</span>
-                <span>{host.city}</span>
+                {host.countryCode && COUNTRIES[host.countryCode] && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-medium text-[#374151]">
+                      {COUNTRIES[host.countryCode].flag} {COUNTRIES[host.countryCode].name}
+                    </span>
+                  </>
+                )}
+                {host.city && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{host.city}</span>
+                  </>
+                )}
                 <span aria-hidden="true">·</span>
                 <span className={host.isOnline ? 'text-[#15803D] font-medium' : 'text-[#6B7280]'}>
                   {host.isOnline ? 'Online' : 'Offline'}
@@ -273,7 +288,7 @@ export const VirtualizedHostList: React.FC<VirtualizedHostListProps> = ({ onCall
               setPage(1);
               setScrollTop(0);
             }}
-            placeholder="Search by Name, Special ID, City, or Language..."
+            placeholder="Search by Name, Special ID, Country, City, or Language..."
             className="w-full py-2.5 text-sm text-[#111827] bg-transparent placeholder-[#9CA3AF] focus:outline-none"
           />
           {searchQuery && (
@@ -296,9 +311,21 @@ export const VirtualizedHostList: React.FC<VirtualizedHostListProps> = ({ onCall
           </p>
           <p className="mt-1 text-xs text-[#6B7280]">
             {searchQuery.trim()
-              ? 'Try another Name, Special ID, or clear your search filter.'
-              : 'Registered female hosts will appear here as soon as they go online.'}
+              ? 'Try another Name, Special ID, Country, or clear your search filter.'
+              : 'Registered female hosts from all countries appear here automatically.'}
           </p>
+          {!searchQuery.trim() && onlineOnly && hosts.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setOnlineOnly(false);
+                setPage(1);
+              }}
+              className="mt-4 min-h-[38px] px-4 py-1.5 rounded-xl bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs font-semibold transition-colors"
+            >
+              Show All Registered ({hosts.length})
+            </button>
+          )}
         </div>
       ) : viewMode === 'paginated' ? (
         <>

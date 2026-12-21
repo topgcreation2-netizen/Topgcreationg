@@ -78,6 +78,10 @@ export interface UserAccount {
   languages: string;
   countryCode: CountryCode;
   country?: CountryCode;
+  dialCode?: string;
+  currency?: CurrencyCode;
+  authProvider?: 'mobile' | 'guest' | 'google';
+  fcmToken?: string;
   diamondBalance: number;
   freeMinutesUsed: boolean;
   earningsInr: number;
@@ -107,6 +111,9 @@ export interface HostDirectoryItem {
   earningsInr: number;
   totalCalls: number;
   rating: number;
+  countryCode?: CountryCode;
+  dialCode?: string;
+  authProvider?: 'mobile' | 'guest' | 'google';
 }
 
 export interface FriendRequestRecord {
@@ -253,10 +260,13 @@ export interface CallAlertRecord {
   callerUid: string;
   callerName: string;
   callerGender: Gender;
+  callerCountryCode?: CountryCode;
   hostUid: string;
   hostName: string;
   hostSpecialId: string;
   alertType: 'notification' | 'call';
+  callType?: 'voice' | 'video' | 'notification';
+  roomId?: string;
   message: string;
   seen: boolean;
   createdAt: string;

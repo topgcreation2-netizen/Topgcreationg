@@ -35,6 +35,8 @@ type NavTab = 'explore' | 'all_girls' | 'friends' | 'host' | 'admin' | 'profile'
 const TopGWorkspace: React.FC = () => {
   const {
     currentUser,
+    loadingSession,
+    cloudError,
     incomingPendingRequests,
     paymentRequests,
     toastMessage,
@@ -62,6 +64,17 @@ const TopGWorkspace: React.FC = () => {
       setActiveTab('explore');
     }
   }, [currentUser?.uid, isAdmin, isHost, activeTab]);
+
+  if (loadingSession && !currentUser) {
+    return (
+      <div className="min-h-screen bg-[#F4F6F9] flex items-center justify-center p-4">
+        <div className="bg-white border border-[#E5E7EB] rounded-2xl px-6 py-5 text-center space-y-2">
+          <TopGLogo compact />
+          <p className="text-xs font-medium text-[#4B5563]">Syncing account from Cloud Firestore...</p>
+        </div>
+      </div>
+    );
+  }
 
   if (!currentUser) {
     return (
@@ -192,6 +205,14 @@ const TopGWorkspace: React.FC = () => {
 
       {/* Main Content Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-6 pt-4 space-y-5">
+        {cloudError && (
+          <div
+            role="alert"
+            className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3.5 py-2.5 text-xs font-medium text-[#B91C1C]"
+          >
+            {cloudError}
+          </div>
+        )}
         <HostAlertBanner onOpenFriends={() => setActiveTab('friends')} />
         {activeTab === 'explore' && <VirtualizedHostList onCallHost={handleCallHost} />}
         {activeTab === 'all_girls' && <AllGirlsTab />}

@@ -21,27 +21,50 @@ export const AuthScreen: React.FC = () => {
   const [mobile, setMobile] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [guestLoading, setGuestLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const res =
-      mode === 'register'
-        ? registerWithMobile(mobile, password, countryCode)
-        : loginWithMobile(mobile, password);
-    if (!res.ok && res.error) {
-      setError(res.error);
+    setSubmitting(true);
+    try {
+      const res =
+        mode === 'register'
+          ? await registerWithMobile(mobile, password, countryCode)
+          : await loginWithMobile(mobile, password, countryCode);
+      if (!res.ok && res.error) {
+        setError(res.error);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleGuestSignIn = async () => {
+    setError(null);
+    setGuestLoading(true);
+    try {
+      const res = await loginAsGuest(countryCode);
+      if (!res.ok && res.error) {
+        setError(res.error);
+      }
+    } finally {
+      setGuestLoading(false);
     }
   };
 
   const handleGoogleSignIn = async () => {
     setError(null);
     setGoogleLoading(true);
-    const res = await loginWithGoogle(countryCode);
-    setGoogleLoading(false);
-    if (!res.ok && res.error) {
-      setError(res.error);
+    try {
+      const res = await loginWithGoogle(countryCode);
+      if (!res.ok && res.error) {
+        setError(res.error);
+      }
+    } finally {
+      setGoogleLoading(false);
     }
   };
 
@@ -122,7 +145,7 @@ export const AuthScreen: React.FC = () => {
             </button>
           </div>
 
-          <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+          <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4">
             <div>
               <label htmlFor="mobile-input" className="block text-xs font-semibold text-[#374151] mb-1.5">
                 Mobile Number
@@ -182,9 +205,16 @@ export const AuthScreen: React.FC = () => {
 
             <button
               type="submit"
-              className="w-full min-h-[46px] px-4 py-3 rounded-xl bg-[#1A73E8] text-white text-sm font-semibold hover:bg-[#1557B0] active:scale-[0.99] transition-all whitespace-nowrap"
+              disabled={submitting || guestLoading || googleLoading}
+              className="w-full min-h-[46px] px-4 py-3 rounded-xl bg-[#1A73E8] text-white text-sm font-semibold hover:bg-[#1557B0] active:scale-[0.99] transition-all whitespace-nowrap disabled:opacity-60"
             >
-              {mode === 'register' ? 'Register' : 'Login'}
+              {submitting
+                ? mode === 'register'
+                  ? 'Saving to Cloud...'
+                  : 'Signing in...'
+                : mode === 'register'
+                  ? 'Register'
+                  : 'Login'}
             </button>
           </form>
 
@@ -199,16 +229,17 @@ export const AuthScreen: React.FC = () => {
           <div className="space-y-2.5">
             <button
               type="button"
-              onClick={() => loginAsGuest(countryCode)}
-              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#F4F6F9] border border-[#E5E7EB] text-[#111827] text-sm font-semibold hover:bg-[#E5E7EB]/60 transition-colors flex items-center justify-center gap-2 whitespace-nowrap"
+              disabled={guestLoading || submitting || googleLoading}
+              onClick={() => void handleGuestSignIn()}
+              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#F4F6F9] border border-[#E5E7EB] text-[#111827] text-sm font-semibold hover:bg-[#E5E7EB]/60 transition-colors flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-60"
             >
               <UserPlus className="w-4 h-4 text-[#1A73E8]" />
-              <span>Instant Guest Login</span>
+              <span>{guestLoading ? 'Creating Guest in Cloud...' : 'Instant Guest Login'}</span>
             </button>
 
             <button
               type="button"
-              disabled={googleLoading}
+              disabled={googleLoading || submitting || guestLoading}
               onClick={() => void handleGoogleSignIn()}
               className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-white border border-[#E5E7EB] text-[#374151] text-sm font-medium hover:bg-[#F9FAFB] transition-colors flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-60"
             >

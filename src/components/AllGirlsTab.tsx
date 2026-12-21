@@ -11,6 +11,7 @@ import {
 import { useTopG } from '../store/topgStore';
 import type { HostDirectoryItem } from '../types';
 import { HostAvatar } from './HostAvatar';
+import { COUNTRIES } from '../utils/pricing';
 
 export const AllGirlsTab: React.FC = () => {
   const {
@@ -46,11 +47,13 @@ export const AllGirlsTab: React.FC = () => {
         if (statusFilter === 'online' && !h.isOnline) return false;
         if (statusFilter === 'offline' && h.isOnline) return false;
         if (!q) return true;
+        const countryMeta = h.countryCode ? COUNTRIES[h.countryCode] : undefined;
         return (
           h.name.toLowerCase().includes(q) ||
           h.specialId.toLowerCase().includes(q) ||
           h.city.toLowerCase().includes(q) ||
-          h.languages.toLowerCase().includes(q)
+          h.languages.toLowerCase().includes(q) ||
+          Boolean(countryMeta && countryMeta.name.toLowerCase().includes(q))
         );
       })
       .sort((a, b) => Number(b.isOnline) - Number(a.isOnline));
@@ -119,7 +122,7 @@ export const AllGirlsTab: React.FC = () => {
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by Name, Special ID, City, or Language..."
+            placeholder="Search by Name, Special ID, Country, City, or Language..."
             className="w-full py-2.5 text-sm text-[#111827] bg-transparent placeholder-[#9CA3AF] focus:outline-none"
           />
           {searchQuery && (
@@ -192,7 +195,15 @@ export const AllGirlsTab: React.FC = () => {
                         </span>
                       </div>
                       <p className="mt-0.5 text-xs text-[#6B7280] truncate">
-                        {[host.city, host.languages].filter(Boolean).join(' · ') || 'TopG Host'}
+                        {[
+                          host.countryCode && COUNTRIES[host.countryCode]
+                            ? `${COUNTRIES[host.countryCode].flag} ${COUNTRIES[host.countryCode].name}`
+                            : '',
+                          host.city,
+                          host.languages,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') || 'TopG Host'}
                       </p>
                     </div>
                   </div>

@@ -775,6 +775,260 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "User": {
+      "title": "User",
+      "description": "Primary Cloud Firestore user record synced in real time across Explore, All Girls, and Admin Panel for every Mobile, Guest, and Google login.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "age": {
+          "type": "number"
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["Male", "Female"]
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "host"]
+        },
+        "specialId": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^(TG-[0-9]{4,8}|)$"
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "languages": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "countryCode": {
+          "type": "string",
+          "enum": ["IN", "SA", "AE", "QA", "CA", "PH", "US", "EG", "DE", "GB", "FR", "BR", "NG", "TZ"]
+        },
+        "country": {
+          "type": "string",
+          "enum": ["IN", "SA", "AE", "QA", "CA", "PH", "US", "EG", "DE", "GB", "FR", "BR", "NG", "TZ"]
+        },
+        "dialCode": {
+          "type": "string",
+          "maxLength": 8
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["INR", "SAR", "AED", "QAR", "CAD", "PHP", "USD", "EGP", "EUR", "GBP", "BRL", "NGN", "TZS"]
+        },
+        "isGuest": {
+          "type": "boolean"
+        },
+        "guestId": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "isOnline": {
+          "type": "boolean"
+        },
+        "kycStatus": {
+          "type": "string",
+          "enum": ["pending", "verified", "rejected"]
+        },
+        "isBanned": {
+          "type": "boolean"
+        },
+        "diamondBalance": {
+          "type": "number"
+        },
+        "freeMinutesUsed": {
+          "type": "boolean"
+        },
+        "earningsInr": {
+          "type": "number"
+        },
+        "totalCalls": {
+          "type": "number"
+        },
+        "profileCompleted": {
+          "type": "boolean"
+        },
+        "authProvider": {
+          "type": "string",
+          "enum": ["mobile", "guest", "google"]
+        },
+        "fcmToken": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "age",
+        "gender",
+        "role",
+        "specialId",
+        "countryCode",
+        "country",
+        "dialCode",
+        "currency",
+        "isGuest",
+        "isOnline",
+        "kycStatus",
+        "isBanned",
+        "diamondBalance",
+        "freeMinutesUsed",
+        "earningsInr",
+        "totalCalls",
+        "profileCompleted",
+        "authProvider",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserAuthCredential": {
+      "title": "UserAuthCredential",
+      "description": "Hashed mobile login lookup record keyed by COUNTRY_MOBILE (get-only, list disabled).",
+      "type": "object",
+      "properties": {
+        "mobileKey": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^[A-Z]{2}_[0-9]{8,12}$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "countryCode": {
+          "type": "string",
+          "enum": ["IN", "SA", "AE", "QA", "CA", "PH", "US", "EG", "DE", "GB", "FR", "BR", "NG", "TZ"]
+        },
+        "passwordHash": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "mobileKey",
+        "uid",
+        "countryCode",
+        "passwordHash",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LiveCallAlert": {
+      "title": "LiveCallAlert",
+      "description": "Real-time incoming call ring and notification alert delivered globally to Female Hosts across all devices and countries.",
+      "type": "object",
+      "properties": {
+        "callerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "callerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "callerGender": {
+          "type": "string",
+          "enum": ["Male", "Female"]
+        },
+        "callerCountryCode": {
+          "type": "string",
+          "enum": ["IN", "SA", "AE", "QA", "CA", "PH", "US", "EG", "DE", "GB", "FR", "BR", "NG", "TZ"]
+        },
+        "hostUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "hostSpecialId": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "alertType": {
+          "type": "string",
+          "enum": ["notification", "call"]
+        },
+        "callType": {
+          "type": "string",
+          "enum": ["voice", "video", "notification"]
+        },
+        "roomId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "seen": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "callerUid",
+        "callerName",
+        "callerGender",
+        "hostUid",
+        "hostName",
+        "hostSpecialId",
+        "alertType",
+        "message",
+        "seen",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -829,6 +1083,18 @@
     "/callAlerts/{alertId}": {
       "schema": { "$ref": "#/entities/CallAlert" },
       "description": "Real-time notifications and call alerts delivered to Female Hosts."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Primary live user directory synced across Explore, All Girls, and Admin Panel on all devices."
+    },
+    "/userAuth/{mobileKey}": {
+      "schema": { "$ref": "#/entities/UserAuthCredential" },
+      "description": "Get-only hashed mobile login credential lookup keyed by COUNTRY_MOBILE."
+    },
+    "/call_alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/LiveCallAlert" },
+      "description": "Global real-time call ring and notification alerts for Female Hosts across Mobile, Guest, and Google sessions."
     }
   }
 }
